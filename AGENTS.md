@@ -18,7 +18,7 @@ client.py -> collect.py -> data/telemetry.db -> derive.py / insights.py / chargi
 ## Commands
 
 ```sh
-mise run setup | smoke | collect | watch | app | report | test    # uv-based, Python 3.13 via mise
+mise run setup | smoke | collect | watch | app | report | test    # uv-based, Python 3.15 via mise
 mise run deploy                                                    # local stack + Claude reports timer (deploy:check, deploy:stack, deploy:claude)
 uv run pytest -q                                                   # tests
 POLESTAR_MOCK=1 mise run app                                       # design mock-up tabs

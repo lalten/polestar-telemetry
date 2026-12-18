@@ -17,7 +17,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
-      - run: uv python install 3.13
+        with:
+          python-version: "3.15"
       - run: uv sync --frozen
       - run: uvx ruff check --select E9,F polestar app.py tests demo smoke.py
       - run: uv run pytest -q
