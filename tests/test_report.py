@@ -128,7 +128,7 @@ def test_failure_text_is_truncated(db):
 
 
 def test_record_failure_rejects_invalid_period_ids(db):
-    for bad in ("*", "bad", ""):
+    for bad in ("*", "bad", "", "2026-99"):
         with pytest.raises(ValueError):
             report.record_failure(db, bad, "some error")
     assert db.execute("SELECT COUNT(*) FROM report_failures").fetchone()[0] == 0
@@ -223,7 +223,10 @@ def test_due_catches_up_missed_weeks_and_retries_failed_periods(db):
     report.store(db, "2026-05", "## may", {}, "sonnet")
     report.record_failure(db, "2026-W20", "timeout")
     report.record_failure(db, "2026-W23", "not ended yet")
-    report.record_failure(db, "2026-99", "bogus")
+    # Seed a legacy row that predates strict period validation.
+    db.execute("INSERT INTO report_failures (week, failed_at, error) "
+               "VALUES ('2026-99', '2026-06-03T09:00:00+00:00', 'bogus')")
+    db.commit()
     assert report.due(db, now) == ["2026-W20"]
 
 
