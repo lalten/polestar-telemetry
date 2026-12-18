@@ -104,7 +104,7 @@ mise run app                        # dashboard on http://localhost:8501
 | [Deployment](docs/deployment.md) | Containers, boot persistence, login page, backups, updates, Claude reports, troubleshooting |
 | [Development](docs/development.md) | Tests, README images, code layout |
 | [`SECURITY.md`](SECURITY.md) | What to know before exposing the dashboard, and how to report a vulnerability |
-| [`AGENTS.md`](AGENTS.md) | Conventions and data gotchas, for coding agents and people |
+| [`AGENTS.md`](AGENTS.md) | Working rules and invariants for coding agents |
 
 ## Roadmap
 

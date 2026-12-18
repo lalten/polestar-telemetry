@@ -16,7 +16,7 @@ uv run --no-project --with playwright python demo/capture.py http://localhost:85
 
 `capture.py` also records the tour and, when `ffmpeg` is installed, turns it into `docs/img/tour.gif` (the page load is trimmed off).
 
-Conventions, data gotchas, brand colours and the server workflow are in [`AGENTS.md`](../AGENTS.md), which is written for coding agents and is just as useful for people.
+See [`AGENTS.md`](../AGENTS.md) for coding rules and [Deployment](deployment.md) for the server workflow.
 
 ## Layout
 
