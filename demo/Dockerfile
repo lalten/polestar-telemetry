@@ -1,7 +1,7 @@
 # Public demo: the real dashboard on synthetic data with the clock frozen (libfaketime), so "now" never goes stale.
 #   podman build -f demo/Dockerfile -t polestar-demo .
 # Holds no real data and no secrets; ADMIN_PASSWORD and DASHBOARD_PASSWORD stay unset (editing off).
-FROM docker.io/library/python:3.13-slim
+FROM docker.io/library/python:3.15-slim
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 RUN apt-get update && apt-get install -y --no-install-recommends faketime && rm -rf /var/lib/apt/lists/*
 

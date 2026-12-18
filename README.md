@@ -57,7 +57,7 @@ flowchart LR
     linkStyle default stroke:#75787B,stroke-width:1.5px
 ```
 
-Python 3.11 or newer (developed on 3.13), SQLite, Streamlit, Plotly. Runs on a laptop for development and in two containers (collector and dashboard) on a small server.
+Python 3.11 or newer (developed on 3.15), SQLite, Streamlit, Plotly. Runs on a laptop for development and in two containers (collector and dashboard) on a small server.
 
 ## Quick start
 
