@@ -4,6 +4,12 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: Push the image to ghcr.io
+        type: boolean
+        default: false
 
 jobs:
   test:
@@ -45,7 +51,7 @@ jobs:
 
   publish:
     needs: [test, image]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.push
     runs-on: ubuntu-latest
     permissions:
       contents: read
