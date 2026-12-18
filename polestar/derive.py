@@ -101,7 +101,7 @@ def _trips_from_odometer(odometer):
     # the trip starts at the previous reading (where the car was last stationary).
     trip_id = (~moved | gap).cumsum()
     rows = []
-    for _, g in o[moved & ~gap].groupby(trip_id[moved & ~gap]):
+    for _, g in o[moved].groupby(trip_id[moved]):
         first = o.loc[g.index[0] - 1]
         last = g.iloc[-1]
         rows.append({"start": first["time"], "end": last["time"], "km": last["km_total"] - first["km_total"]})
