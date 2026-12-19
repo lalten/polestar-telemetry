@@ -106,3 +106,57 @@ assert len(llm_reqs) == 1
 for forbidden in (VIN, "57.695", "11.94", "57.7089", "11.9746"):
     assert forbidden not in llm_reqs[0]["body"], f"sensitive value {forbidden!r} leaked to LLM prompt"
 print("OK: report generation and privacy")
+
+# 5. config.toml hot-reload, stale-data healthcheck, and alert privacy
+config_path = Path("/data/config.toml")
+try:
+    httpx.post(f"{MOCK_URL}/_mock/fail", json={"fail": True}, timeout=5).raise_for_status()
+    time.sleep(0.5)
+    with sqlite3.connect(DB_PATH) as db:
+        db.execute("UPDATE poll_status SET last_ok = ? WHERE id = 1", (time.time() - 7200,))
+        db.commit()
+    assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"]).returncode == 0
+
+    config_path.write_text(
+        "[alerts]\n"
+        "stale_hours = 1\n"
+        'heartbeat_url = "http://mock:8080/heartbeat"\n'
+        'notify_url = "http://mock:8080/notify"\n'
+    )
+    assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"]).returncode == 1
+
+    notify = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from polestar import collect, config, freshness; "
+                "assert freshness.check_and_notify(collect.connect(), config.load(), was_stale=False) is True"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    reqs = mock_requests()
+    assert any(r["path"] == "/heartbeat/fail" for r in reqs), "missing /heartbeat/fail ping"
+    notify_reqs = [r for r in reqs if r["method"] == "POST" and r["path"] == "/notify"]
+    assert notify_reqs, "missing /notify POST"
+    for forbidden in (VIN, "57.695", "11.94", "57.7089", "11.9746"):
+        assert forbidden not in notify_reqs[-1]["body"], f"sensitive value {forbidden!r} leaked in notify alert"
+finally:
+    config_path.unlink(missing_ok=True)
+    httpx.post(f"{MOCK_URL}/_mock/fail", json={"fail": False}, timeout=5).raise_for_status()
+
+reset_at = time.time()
+
+
+def recovered():
+    with sqlite3.connect(DB_PATH) as db:
+        row = db.execute("SELECT last_ok FROM poll_status WHERE id = 1").fetchone()
+    return row is not None and row[0] >= reset_at
+
+
+wait_until(recovered, "collector recovery after API outage", timeout=15)
+assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"]).returncode == 0
+print("OK: config hot-reload, stale alerting, recovery")
