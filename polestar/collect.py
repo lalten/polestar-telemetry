@@ -51,8 +51,8 @@ CREATE TABLE IF NOT EXISTS report_failures (
 CREATE TABLE IF NOT EXISTS report_schedule (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     enabled INTEGER,                -- NULL or 1 = on, 0 = off
-    run_time TEXT,                  -- NULL = default 08:15, else local "HH:MM"
-    last_run_date TEXT,             -- local YYYY-MM-DD of last daily scheduled check
+    cadence TEXT,                   -- NULL = default "weekly", else daily/weekly/monthly/quarterly/yearly
+    last_run_date TEXT,             -- local YYYY-MM-DD of last scheduled check
     updated_at TEXT
 );
 
@@ -93,6 +93,11 @@ def connect(path=None):
     db = sqlite3.connect(path, timeout=30)
     db.execute("PRAGMA journal_mode=WAL")  # collector writes while the dashboard reads
     db.executescript(SCHEMA)
+    cols = {r[1] for r in db.execute("PRAGMA table_info(report_schedule)").fetchall()}
+    if "cadence" not in cols:
+        db.execute("ALTER TABLE report_schedule ADD COLUMN cadence TEXT")
+    if "run_time" in cols:
+        db.execute("ALTER TABLE report_schedule DROP COLUMN run_time")
     return db
 
 

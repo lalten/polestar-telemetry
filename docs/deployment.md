@@ -98,7 +98,7 @@ docker compose pull && docker compose up -d
 
 Weekly, monthly, quarterly and yearly reports are written by calling an LLM provider API over HTTPS with an API key from `.env` (`REPORT_ANTHROPIC_API_KEY`, `REPORT_OPENAI_API_KEY`, `REPORT_GEMINI_API_KEY`, `REPORT_MISTRAL_API_KEY` or `REPORT_XAI_API_KEY`, plus optional `REPORT_PROVIDER`, `REPORT_MODEL` and `REPORT_BASE_URL` — all also settable under `[report]` in `/data/config.toml`), one per calendar period once it ends.
 
-Scheduling is built directly into the `collector` container—no host cron needed. The schedule is stored in SQLite (`report_schedule`, defaulting to daily at `08:15` in `TIMEZONE` / `timezone` whenever an LLM API key is configured) and generates any due periods. Configure or disable it in **the dashboard's Report tab** under "Generate report" (requires OIDC admin access); changes apply on the next collector poll without restarting containers.
+Scheduling is built directly into the `collector` container—no host cron needed. The schedule is stored in SQLite (`report_schedule`, defaulting to weekly—Mondays at `00:00` in `TIMEZONE` / `timezone`—whenever an LLM API key is configured, and configurable to daily, weekly, monthly, quarterly, or yearly) and generates any due periods. Configure or disable it in **the dashboard's Report tab** under "Generate report" (requires OIDC admin access); changes apply on the next collector poll without restarting containers.
 
 For an immediate manual run inside the container:
 
