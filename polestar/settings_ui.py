@@ -1,0 +1,357 @@
+"""Admin-only Settings tab for configuring Polestar telemetry from the dashboard."""
+
+from contextlib import closing
+from zoneinfo import available_timezones
+
+import streamlit as st
+
+from . import auth, report, settings
+from .client import DOMAINS
+from .collect import connect
+
+REQUESTS_PER_CYCLE = len(DOMAINS)
+DAILY_API_LIMIT = 10_000
+
+GENERAL_KEYS = ("timezone", "battery_kwh", "polestar.vin")
+POLL_KEYS = ("poll.interval", "poll.interval_active", "alerts.stale_hours", "backup.keep", "backup.interval_hours")
+THRESHOLD_KEYS = ("service.warn_days", "service.warn_km", "air.good", "air.moderate", "co2.g_per_kwh")
+REPORT_KEYS = ("report.enabled", "report.provider", "report.model", "report.base_url")
+
+
+def _notice(key="settings_notice"):
+    notice = st.session_state.pop(key, None)
+    if not notice:
+        return
+    level, msg = notice
+    if level == "success":
+        st.success(msg, icon=":material/check_circle:")
+    elif level == "error":
+        st.error(msg, icon=":material/error:")
+    else:
+        st.info(msg, icon=":material/info:")
+
+
+def _override_label(keys, overrides):
+    active = [k for k in keys if k in overrides]
+    if active:
+        return f"UI overrides active ({len(active)}/{len(keys)}): {', '.join(f'`{k}`' for k in active)}"
+    return "Using environment / config.toml / built-in defaults."
+
+
+def _save(db_path, items, label):
+    if not auth.can_edit(db_path):
+        st.error("Admin access is required to change settings.", icon=":material/lock:")
+        return
+    try:
+        with closing(connect(db_path)) as db:
+            settings.set_many(db, items)
+    except ValueError as e:
+        st.error(str(e), icon=":material/error:")
+        return
+    st.cache_data.clear()
+    st.session_state["settings_notice"] = ("success", f"Saved {label}.")
+    st.rerun()
+
+
+def _reset(db_path, keys, label):
+    if not auth.can_edit(db_path):
+        st.error("Admin access is required to change settings.", icon=":material/lock:")
+        return
+    try:
+        with closing(connect(db_path)) as db:
+            settings.clear_many(db, keys)
+    except ValueError as e:
+        st.error(str(e), icon=":material/error:")
+        return
+    st.cache_data.clear()
+    st.session_state["settings_notice"] = ("success", f"Reset {label} to env/config defaults.")
+    st.rerun()
+
+
+def _daily_requests_caption(idle_s, active_s):
+    idle_rate = REQUESTS_PER_CYCLE * (3600 / idle_s)
+    active_rate = REQUESTS_PER_CYCLE * (3600 / active_s)
+    typical = 4 * active_rate + 20 * idle_rate
+    all_day_idle = 24 * idle_rate
+    if active_rate <= idle_rate:
+        max_active = "24 h" if 24 * active_rate < DAILY_API_LIMIT else "0 h"
+    elif all_day_idle >= DAILY_API_LIMIT:
+        max_active = "0 h"
+    else:
+        hrs = (DAILY_API_LIMIT - all_day_idle) / (active_rate - idle_rate)
+        max_active = "24 h" if hrs >= 24 else f"~{hrs:.1f} h"
+    msg = (
+        f"Estimated API usage ({REQUESTS_PER_CYCLE} req/cycle): "
+        f"~{typical:,.0f} req/day for 4 h active + 20 h idle · "
+        f"max active/day under {DAILY_API_LIMIT:,}: {max_active}."
+    )
+    if typical > DAILY_API_LIMIT:
+        st.warning(msg, icon=":material/warning:")
+    else:
+        st.caption(msg)
+
+
+def _render_general(db_path, cfg, overrides, vins):
+    st.subheader("General & vehicle")
+    tz_options = sorted(available_timezones())
+    cur_tz = cfg["timezone"]
+    if cur_tz not in tz_options:
+        tz_options.insert(0, cur_tz)
+    with st.form("settings_general", border=True):
+        c1, c2 = st.columns(2)
+        tz_in = c1.selectbox(
+            "Timezone",
+            tz_options,
+            index=tz_options.index(cur_tz),
+            key="set_timezone",
+            help="Used for display times, tariff windows, and period reports.",
+        )
+        batt_in = c2.number_input(
+            "Usable battery (kWh)",
+            min_value=40.0,
+            max_value=150.0,
+            value=float(cfg["battery_kwh"]),
+            step=0.5,
+            key="set_battery_kwh",
+            help="Shared by the dashboard and period reports to turn SoC changes into kWh.",
+        )
+        vin_in = st.text_input(
+            "Vehicle VIN (optional)",
+            value=cfg["polestar"]["vin"] or "",
+            max_chars=64,
+            key="set_vin",
+            placeholder="Auto-select from account / database",
+            help="Pick one car when your account has more than one; skips /v1/vehicles polling.",
+        )
+        if vins:
+            st.caption(f"VINs seen in database: {', '.join(f'`{v}`' for v in vins)}")
+        st.caption(_override_label(GENERAL_KEYS, overrides))
+        b1, b2 = st.columns(2)
+        if b1.form_submit_button("Save general", width="stretch"):
+            _save(
+                db_path,
+                {"timezone": tz_in, "battery_kwh": float(batt_in), "polestar.vin": vin_in or None},
+                "general settings",
+            )
+        if b2.form_submit_button(
+            "Reset general",
+            width="stretch",
+            disabled=not any(k in overrides for k in GENERAL_KEYS),
+        ):
+            _reset(db_path, GENERAL_KEYS, "general settings")
+
+
+def _render_polling(db_path, cfg, base_cfg, overrides):
+    st.subheader("Polling, alerts & backups")
+    with st.form("settings_polling", border=True):
+        c1, c2 = st.columns(2)
+        idle_in = c1.number_input(
+            "Idle / AC poll interval (seconds)",
+            min_value=10,
+            max_value=86400,
+            value=int(cfg["interval"]),
+            step=30,
+            key="set_poll_interval",
+        )
+        active_in = c2.number_input(
+            "Driving / DC poll interval (seconds)",
+            min_value=10,
+            max_value=86400,
+            value=int(cfg["interval_active"]),
+            step=10,
+            key="set_poll_interval_active",
+        )
+        _daily_requests_caption(int(idle_in), int(active_in))
+        c3, c4, c5 = st.columns(3)
+        stale_in = c3.number_input(
+            "Stale alert after (hours)",
+            min_value=0.5,
+            max_value=168.0,
+            value=float(cfg["alerts"]["stale_hours"]),
+            step=0.5,
+            key="set_alerts_stale_hours",
+        )
+        keep_in = c4.number_input(
+            "Backups kept (0 disables)",
+            min_value=0,
+            max_value=365,
+            value=int(cfg["backup"]["keep"]),
+            step=1,
+            key="set_backup_keep",
+        )
+        interval_h_in = c5.number_input(
+            "Backup interval (hours)",
+            min_value=1.0,
+            max_value=720.0,
+            value=float(cfg["backup"]["interval_hours"]),
+            step=1.0,
+            key="set_backup_interval_hours",
+        )
+        bdir = base_cfg["backup"]["dir"]
+        st.caption(
+            f"Backup directory (env/config only): `{bdir}`"
+            if bdir
+            else "Backup directory is not set (`BACKUP_DIR` / `[backup] dir`)."
+        )
+        st.caption(_override_label(POLL_KEYS, overrides))
+        b1, b2 = st.columns(2)
+        if b1.form_submit_button("Save polling", width="stretch"):
+            _save(
+                db_path,
+                {
+                    "poll.interval": int(idle_in),
+                    "poll.interval_active": int(active_in),
+                    "alerts.stale_hours": float(stale_in),
+                    "backup.keep": int(keep_in),
+                    "backup.interval_hours": float(interval_h_in),
+                },
+                "polling, alert & backup settings",
+            )
+        if b2.form_submit_button(
+            "Reset polling",
+            width="stretch",
+            disabled=not any(k in overrides for k in POLL_KEYS),
+        ):
+            _reset(db_path, POLL_KEYS, "polling, alert & backup settings")
+
+
+def _render_thresholds(db_path, cfg, overrides):
+    st.subheader("Thresholds & CO₂")
+    with st.form("settings_thresholds", border=True):
+        c1, c2 = st.columns(2)
+        warn_days = c1.number_input(
+            "Service warn (days)",
+            min_value=0,
+            max_value=365,
+            value=int(cfg["service"]["warn_days"]),
+            step=5,
+            key="set_service_warn_days",
+        )
+        warn_km = c2.number_input(
+            "Service warn (km)",
+            min_value=0,
+            max_value=50000,
+            value=int(cfg["service"]["warn_km"]),
+            step=100,
+            key="set_service_warn_km",
+        )
+        c3, c4, c5 = st.columns(3)
+        air_good = c3.number_input(
+            "PM2.5 Good limit",
+            min_value=0.0,
+            max_value=500.0,
+            value=float(cfg["air"]["good"]),
+            step=1.0,
+            key="set_air_good",
+        )
+        air_mod = c4.number_input(
+            "PM2.5 Moderate limit",
+            min_value=0.0,
+            max_value=500.0,
+            value=float(cfg["air"]["moderate"]),
+            step=1.0,
+            key="set_air_moderate",
+        )
+        co2_val = cfg["co2_g_per_kwh"]
+        co2_in = c5.number_input(
+            "Grid CO₂ (g/kWh)",
+            min_value=0.0,
+            max_value=2000.0,
+            value=float(co2_val) if co2_val is not None else None,
+            step=5.0,
+            key="set_co2_g_per_kwh",
+            placeholder="Unset",
+            help="Leave blank to hide CO₂ estimates in Insights.",
+        )
+        st.caption(_override_label(THRESHOLD_KEYS, overrides))
+        b1, b2 = st.columns(2)
+        if b1.form_submit_button("Save thresholds", width="stretch"):
+            if air_good >= air_mod:
+                st.error("PM2.5 Good limit must be lower than Moderate limit.", icon=":material/error:")
+            else:
+                _save(
+                    db_path,
+                    {
+                        "service.warn_days": int(warn_days),
+                        "service.warn_km": int(warn_km),
+                        "air.good": int(air_good) if float(air_good).is_integer() else float(air_good),
+                        "air.moderate": int(air_mod) if float(air_mod).is_integer() else float(air_mod),
+                        "co2.g_per_kwh": float(co2_in) if co2_in is not None else None,
+                    },
+                    "threshold & CO₂ settings",
+                )
+        if b2.form_submit_button(
+            "Reset thresholds",
+            width="stretch",
+            disabled=not any(k in overrides for k in THRESHOLD_KEYS),
+        ):
+            _reset(db_path, THRESHOLD_KEYS, "threshold & CO₂ settings")
+
+
+def _render_reports(db_path, cfg, overrides):
+    st.subheader("Reports")
+    rcfg = cfg["report"]
+    provider_options = ["", *report.PROVIDERS.keys()]
+    cur_provider = rcfg["provider"] or ""
+    if cur_provider not in provider_options:
+        cur_provider = ""
+    with st.form("settings_reports", border=True):
+        enabled_in = st.toggle(
+            "Enable period reports",
+            value=bool(rcfg["enabled"]),
+            key="set_report_enabled",
+            help="Turns off the Report tab and skips scheduled reports when disabled.",
+        )
+        c1, c2 = st.columns(2)
+        provider_in = c1.selectbox(
+            "LLM provider",
+            provider_options,
+            index=provider_options.index(cur_provider),
+            format_func=lambda p: "Auto (first key set)" if p == "" else p,
+            key="set_report_provider",
+        )
+        model_in = c2.text_input(
+            "Model override (optional)",
+            value=rcfg["model"] or "",
+            max_chars=128,
+            key="set_report_model",
+            placeholder="Provider default",
+        )
+        base_url_in = st.text_input(
+            "Custom base URL (optional)",
+            value=rcfg["base_url"] or "",
+            key="set_report_base_url",
+            placeholder="e.g. https://proxy.example.com/v1/chat/completions",
+        )
+        st.caption(_override_label(REPORT_KEYS, overrides))
+        b1, b2 = st.columns(2)
+        if b1.form_submit_button("Save reports", width="stretch"):
+            _save(
+                db_path,
+                {
+                    "report.enabled": bool(enabled_in),
+                    "report.provider": provider_in or None,
+                    "report.model": model_in or None,
+                    "report.base_url": base_url_in or None,
+                },
+                "report settings",
+            )
+        if b2.form_submit_button(
+            "Reset reports",
+            width="stretch",
+            disabled=not any(k in overrides for k in REPORT_KEYS),
+        ):
+            _reset(db_path, REPORT_KEYS, "report settings")
+
+
+def render(db_path, cfg, base_cfg, overrides, vins=()):
+    """Render the admin-only Settings tab."""
+    _notice()
+    st.caption(
+        "Changes saved here are stored in SQLite and override `config.toml` and environment variables immediately. "
+        "Bootstrap settings (`DB_PATH`, `CONFIG_PATH`, `AUTH_*`, `BACKUP_DIR`) remain env/config only."
+    )
+    _render_general(db_path, cfg, overrides, vins)
+    _render_polling(db_path, cfg, base_cfg, overrides)
+    _render_thresholds(db_path, cfg, overrides)
+    _render_reports(db_path, cfg, overrides)
