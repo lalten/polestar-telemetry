@@ -19,9 +19,11 @@ stale_hours = 6      # stale-data health check and alerts trigger after no API d
 # g_per_kwh = 60    # grid carbon intensity; enables CO2 figures in the Insights tab
 
 [report]
-enabled = true                # false turns the Claude integration off: no Report tab, no weekly report
-timezone = "Europe/Paris"   # weeks run Monday to Sunday in this timezone
-model = "sonnet"             # Claude Code model alias for the weekly report
+enabled = true                  # false turns the report integration off: no Report tab, no scheduled reports
+timezone = "Europe/Paris"       # weeks run Monday to Sunday in this timezone
+# provider = "anthropic"        # anthropic, openai, gemini, mistral, xai (omit to auto-detect from API key in .env)
+# model = "claude-sonnet-5-5"   # optional; defaults to the provider's default model
+# base_url = ""                 # optional; custom endpoint (e.g. OpenAI-compatible proxy or local server)
 
 [pricing]
 # default_price_per_kwh = 0.25   # for charges away from any listed location; unset = cost unknown

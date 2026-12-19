@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS reports (
     model TEXT,
     markdown TEXT NOT NULL,
     stats TEXT NOT NULL,        -- the aggregated JSON the report was written from
-    score INTEGER,              -- Claude's grade, 1-10 (NULL until graded)
+    score INTEGER,              -- report grade, 1-10 (NULL until graded)
     score_note TEXT             -- the one-line reason for the grade
 );
 

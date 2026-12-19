@@ -14,17 +14,18 @@ The [Polestar Data Portal API](api.json) only returns the **current state** of t
 </p>
 <p align="center">
   <img src="docs/img/charging.png" alt="Charging tab: cost, peak power and savings per session" width="32%">
-  <img src="docs/img/report.png" alt="Report written by Claude" width="32%">
+  <img src="docs/img/report.png" alt="AI-generated period report" width="32%">
   <img src="docs/img/now-phone.png" alt="Now tab on a phone" width="16%">
 </p>
 
-<sub>Screenshots use a synthetic car and made-up places (see [`demo/`](demo/)); the sample report was written by the real `claude` CLI from those synthetic figures.</sub>
+<sub>Screenshots use a synthetic car and made-up places (see [`demo/`](demo/)); the sample report was generated from those synthetic figures.</sub>
 
-How it fits together. Both containers pull the pre-built multi-arch image (`ghcr.io/lalten/polestar-telemetry:latest`) and share one `/data` volume. Freshness alerts and daily gzipped backups run inside the collector; the optional report step runs on the host because the container has no `claude` CLI.
+How it fits together. Both containers pull the pre-built multi-arch image (`ghcr.io/lalten/polestar-telemetry:latest`) and share one `/data` volume. Freshness alerts and daily gzipped backups run inside the collector; optional period reports run inside the collector via an HTTPS LLM provider API key and can be triggered from the host with `deploy/report.sh` (e.g. cron).
 
 ```mermaid
 flowchart LR
     api["Polestar Data Portal API<br/>read-only GETs"]
+    llm["LLM provider API<br/>Anthropic, OpenAI, Gemini,<br/>Mistral or xAI"]
     subgraph host["One machine: Docker Compose"]
         direction LR
         collector["collector<br/>polestar/collect.py<br/>+ heartbeat & daily backup"]
@@ -32,24 +33,26 @@ flowchart LR
         derive["derive / insights /<br/>charging / stats<br/>(computed on read)"]
         app["Streamlit dashboard<br/>app.py, port 8501"]
         backups[("/data/backups<br/>gzip, keep 14")]
-        claude["optional host cron<br/>deploy/report.sh + claude -p"]
+        report["optional host cron<br/>deploy/report.sh"]
     end
     you(["You<br/>browser or phone"])
 
     api --> collector --> db --> derive --> app --> you
     collector -. "online backup" .-> backups
-    claude -- "docker compose exec" --> db
-    derive -- "aggregates only,<br/>no VIN or position" --> claude
+    report -- "docker compose exec" --> collector
+    derive -- "aggregates only,<br/>no VIN or position" --> report
+    report -- "HTTPS API key" --> llm
+    report -- "Report tab" --> db
 
     classDef accent fill:#ED760E,stroke:#ED760E,color:#000
     classDef gold fill:#F6BE00,stroke:#F6BE00,color:#000
     classDef grey fill:#ECECE7,stroke:#75787B,color:#000
     classDef dark fill:#53565A,stroke:#53565A,color:#fff
     class collector,app accent
-    class claude gold
+    class report gold
     class derive grey
     class db,backups dark
-    class api,you grey
+    class api,llm,you grey
     style host fill:#FFFFFF,stroke:#B1B3B3,stroke-dasharray:4 4,color:#53565A
     linkStyle default stroke:#75787B,stroke-width:1.5px
 ```
@@ -75,7 +78,7 @@ docker compose up -d
 Open <http://127.0.0.1:8501>. The first data appears after the first poll (up to 5 minutes).
 
 - **Storage and permissions:** defaults to the named volume `telemetry`; set `DATA_DIR`, `PUID` and `PGID` for a host directory—see [Deployment](docs/deployment.md#storage-and-permissions).
-- **No Claude subscription?** Set `[report] enabled = false` in `/data/config.toml` to hide the Report tab.
+- **No LLM API key?** Set `REPORT_ENABLED=false` (or `[report] enabled = false` in `/data/config.toml`) to hide the Report tab. To enable reports, set one of `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY` or `XAI_API_KEY` in `.env`.
 - **Prices, locations, time zone:** optionally place [`config.example.toml`](config.example.toml) at `/data/config.toml` inside the volume (or host folder); changes apply without a restart.
 - **Reach it from your phone or add a login:** see [Deployment](docs/deployment.md#access-and-the-login-page).
 - **Update:** `docker compose pull && docker compose up -d`.
@@ -96,7 +99,7 @@ mise run app                        # dashboard on http://localhost:8501
 | [The dashboard](docs/dashboard.md) | What each tab shows and how the data behaves |
 | [Database](docs/database.md) | The SQLite schema as a diagram, who writes each table, and the keys that outlive the data |
 | [Data exports](docs/data-export.md) | What the Polestar Data Portal export contains (`vts.json`, `chronos.json`, and `request_rvdc` UDS DIDs) |
-| [Deployment](docs/deployment.md) | Containers, boot persistence, login page, backups, updates, Claude reports, troubleshooting |
+| [Deployment](docs/deployment.md) | Containers, boot persistence, login page, backups, updates, period reports, troubleshooting |
 | [Development](docs/development.md) | Tests, README images, code layout |
 | [`SECURITY.md`](SECURITY.md) | What to know before exposing the dashboard, and how to report a vulnerability |
 | [`AGENTS.md`](AGENTS.md) | Working rules and invariants for coding agents |

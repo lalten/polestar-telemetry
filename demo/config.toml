@@ -3,7 +3,6 @@ timezone = "Europe/Stockholm"
 
 [report]
 timezone = "Europe/Stockholm"
-model = "sonnet"
 
 [[location]]
 name = "Home"

@@ -1,4 +1,4 @@
-"""Aggregated figures for the Claude reports (week, month, quarter, year). Contains no VIN and no coordinates.
+"""Aggregated figures for the period reports (week, month, quarter, year). Contains no VIN and no coordinates.
 
 Period ids: week 2026-W47, month 2026-11, quarter 2026-Q4, year 2026."""
 import argparse

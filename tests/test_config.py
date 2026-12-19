@@ -46,7 +46,9 @@ def test_env_overrides_all_scalar_settings_without_file(tmp_path, monkeypatch):
         "POLL_INTERVAL": "120",
         "POLL_INTERVAL_ACTIVE": "30",
         "REPORT_ENABLED": "false",
-        "REPORT_MODEL": "opus",
+        "REPORT_PROVIDER": "openai",
+        "REPORT_MODEL": "gpt-6.2-sol",
+        "REPORT_BASE_URL": "https://proxy.example/v1",
         "DEFAULT_PRICE_PER_KWH": "0.31",
         "CO2_G_PER_KWH": "45.5",
         "SERVICE_WARN_DAYS": "14",
@@ -65,7 +67,9 @@ def test_env_overrides_all_scalar_settings_without_file(tmp_path, monkeypatch):
     assert cfg["interval"] == 120
     assert cfg["interval_active"] == 30
     assert cfg["report"]["enabled"] is False
-    assert cfg["report"]["model"] == "opus"
+    assert cfg["report"]["provider"] == "openai"
+    assert cfg["report"]["model"] == "gpt-6.2-sol"
+    assert cfg["report"]["base_url"] == "https://proxy.example/v1"
     assert cfg["default_price"] == 0.31
     assert cfg["co2_g_per_kwh"] == 45.5
     assert cfg["service"] == {"warn_days": 14, "warn_km": 800}
@@ -91,8 +95,8 @@ def test_empty_env_vars_fall_back_to_file_and_defaults(tmp_path, monkeypatch):
     p.write_text('[poll]\ninterval = 90\n[report]\nenabled = false\n[alerts]\nstale_hours = 3\n')
     for k in (
         "POLESTAR_TIMEZONE", "TZ", "POLL_INTERVAL", "POLL_INTERVAL_ACTIVE", "REPORT_ENABLED",
-        "REPORT_MODEL", "DEFAULT_PRICE_PER_KWH", "CO2_G_PER_KWH", "SERVICE_WARN_DAYS",
-        "SERVICE_WARN_KM", "STALE_HOURS", "AIR_GOOD", "AIR_MODERATE",
+        "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL", "DEFAULT_PRICE_PER_KWH", "CO2_G_PER_KWH",
+        "SERVICE_WARN_DAYS", "SERVICE_WARN_KM", "STALE_HOURS", "AIR_GOOD", "AIR_MODERATE",
     ):
         monkeypatch.setenv(k, "")
 

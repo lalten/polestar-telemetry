@@ -1,18 +1,20 @@
-"""Weekly, monthly, quarterly and yearly "hot takes" written by the Claude Code CLI (`claude -p`, subscription,
-no API key). A report is keyed by its period id (2026-W47, 2026-11, 2026-Q4, 2026; see stats.py).
+"""Weekly, monthly, quarterly and yearly "hot takes" written by an LLM API provider configured via an API key
+in `.env` (Anthropic, OpenAI, Google Gemini, Mistral or xAI, plus an optional `base_url` override). A report is
+keyed by its period id (2026-W47, 2026-11, 2026-Q4, 2026; see stats.py).
 
 Typical flows:
-  local:   python -m polestar.report --generate [--period ID]   (needs `claude` on PATH)
-  server:  deploy/report.sh pipes --prompt -> claude -> --store via podman exec for every id --due prints,
-           because the container has no CLI."""
+  local:   python -m polestar.report --generate [--period ID]   (reads API key from .env / environment)
+  server:  deploy/report.sh invokes --generate and --grade inside the collector container for every id --due prints."""
 import argparse
 import datetime as dt
 import json
 import os
-import subprocess
 import sys
-import tempfile
+import time
 from zoneinfo import ZoneInfo
+
+import httpx
+from dotenv import load_dotenv
 
 from . import config, stats
 from .collect import DB_PATH, connect
@@ -56,8 +58,39 @@ JSON:
 %(json)s
 """
 
-CLAUDE_FLAGS = ["-p", "--tools", "", "--disable-slash-commands", "--strict-mcp-config",
-                "--no-session-persistence", "--output-format", "text"]
+ANTHROPIC_VERSION = "2023-06-01"
+PROVIDERS = {
+    "anthropic": {
+        "env": ("ANTHROPIC_API_KEY",),
+        "default_model": "claude-sonnet-5-5",
+        "url": "https://api.anthropic.com/v1/messages",
+        "format": "anthropic",
+    },
+    "openai": {
+        "env": ("OPENAI_API_KEY",),
+        "default_model": "gpt-6.2-sol",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "format": "openai",
+    },
+    "gemini": {
+        "env": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+        "default_model": "gemini-4-hydrogen",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        "format": "gemini",
+    },
+    "mistral": {
+        "env": ("MISTRAL_API_KEY",),
+        "default_model": "mistral-large-latest",
+        "url": "https://api.mistral.ai/v1/chat/completions",
+        "format": "openai",
+    },
+    "xai": {
+        "env": ("XAI_API_KEY",),
+        "default_model": "grok-4.7",
+        "url": "https://api.x.ai/v1/chat/completions",
+        "format": "openai",
+    },
+}
 
 
 def build_prompt(period_stats):
@@ -195,24 +228,163 @@ def get(db, week):
     return dict(zip(("week", "created_at", "model", "markdown", "stats", "score", "score_note"), row)) if row else None
 
 
-def run_claude(prompt, model, claude_bin=None, timeout=300):
-    """Ask the Claude Code CLI; text only (no tools, skills or MCP), from a neutral directory."""
-    cmd = [claude_bin or os.environ.get("CLAUDE_BIN", "claude"), *CLAUDE_FLAGS, "--model", model]
-    r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=tempfile.gettempdir())
-    if r.returncode != 0 or not r.stdout.strip():
-        raise RuntimeError(f"claude exited {r.returncode}: {(r.stderr or r.stdout).strip()[:300]}")
-    return r.stdout.strip()
+def _api_key(provider):
+    for var in PROVIDERS[provider]["env"]:
+        val = (os.environ.get(var) or "").strip()
+        if val:
+            return val
+    return None
 
 
-def generate(db, pid, model=None, force=False):
-    """Create and store the report for period `pid` with the local `claude` CLI. Returns the markdown."""
+def resolve_provider(provider=None, model=None, base_url=None, cfg=None):
+    """Return (provider, model, api_key, base_url) from arguments, config.toml and env vars."""
+    load_dotenv()
+    rcfg = (cfg if cfg is not None else config.load())["report"]
+    provider = (provider or rcfg.get("provider") or "").strip().lower() or None
+    if provider is None:
+        found = [name for name in PROVIDERS if _api_key(name)]
+        if not found:
+            keys = ", ".join(spec["env"][0] for spec in PROVIDERS.values())
+            raise RuntimeError(f"no report API key found; set one of {keys} in .env")
+        if len(found) > 1:
+            names = ", ".join(found)
+            raise RuntimeError(f"multiple report API keys found ({names}); set [report] provider or --provider")
+        provider = found[0]
+    if provider not in PROVIDERS:
+        names = ", ".join(PROVIDERS)
+        raise RuntimeError(f"unknown report provider {provider!r}; expected one of: {names}")
+    api_key = _api_key(provider)
+    if not api_key:
+        raise RuntimeError(f"{PROVIDERS[provider]['env'][0]} is not set for report provider {provider!r}")
+    model = (model or rcfg.get("model") or PROVIDERS[provider]["default_model"]).strip()
+    base_url = (base_url or rcfg.get("base_url") or "").strip() or None
+    return provider, model, api_key, base_url
+
+
+def _endpoint(spec, model, base_url):
+    fmt = spec["format"]
+    if fmt == "anthropic":
+        if not base_url:
+            return spec["url"]
+        base = base_url.rstrip("/")
+        if base.endswith("/messages"):
+            return base
+        return f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
+    if fmt == "openai":
+        if not base_url:
+            return spec["url"]
+        base = base_url.rstrip("/")
+        return base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+    clean_model = model.removeprefix("models/")
+    if not base_url:
+        return spec["url"].format(model=clean_model)
+    if ":generateContent" in base_url:
+        return base_url
+    return f"{base_url.rstrip('/')}/models/{clean_model}:generateContent"
+
+
+def _build_request(spec, model, api_key, prompt, base_url):
+    fmt = spec["format"]
+    url = _endpoint(spec, model, base_url)
+    if fmt == "anthropic":
+        headers = {"x-api-key": api_key, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json"}
+        body = {"model": model, "max_tokens": 2048, "messages": [{"role": "user", "content": prompt}]}
+    elif fmt == "openai":
+        headers = {"Authorization": f"Bearer {api_key}", "content-type": "application/json"}
+        body = {"model": model, "messages": [{"role": "user", "content": prompt}]}
+    else:
+        headers = {"x-goog-api-key": api_key, "content-type": "application/json"}
+        body = {"contents": [{"parts": [{"text": prompt}]}]}
+    return url, headers, body
+
+
+def _extract_text(fmt, data):
+    if fmt == "anthropic":
+        return "".join(
+            b.get("text", "") for b in (data.get("content") or [])
+            if isinstance(b, dict) and b.get("type") == "text"
+        )
+    if fmt == "openai":
+        choices = data.get("choices") or []
+        content = (choices[0].get("message") or {}).get("content") if choices else ""
+        if isinstance(content, list):
+            return "".join(
+                p.get("text", "") for p in content
+                if isinstance(p, dict) and (p.get("type") == "text" or "text" in p)
+            )
+        return content if isinstance(content, str) else ""
+    candidates = data.get("candidates") or []
+    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+    return "".join(
+        p.get("text", "") for p in parts
+        if isinstance(p, dict) and not p.get("thought")
+    )
+
+
+def _error_detail(response):
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict) and err.get("message"):
+            return str(err["message"])[:200]
+        for key in ("error", "message", "detail"):
+            if body.get(key):
+                return str(body[key])[:200]
+    return response.text.strip()[:200]
+
+
+def call_llm(prompt, provider, model, api_key, base_url=None, timeout=120, retries=3, http=None):
+    """Send a single text prompt to the configured LLM provider API and return the text response."""
+    spec = PROVIDERS[provider]
+    url, headers, body = _build_request(spec, model, api_key, prompt, base_url)
+    owned = http is None
+    client = httpx.Client(timeout=timeout) if owned else http
+    try:
+        for attempt in range(retries):
+            try:
+                r = client.post(url, headers=headers, json=body)
+            except httpx.HTTPError as e:
+                raise RuntimeError(f"{provider} API request failed: {e}") from e
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < retries - 1:
+                wait = r.headers.get("Retry-After", "")
+                time.sleep(min(int(wait), 60) if wait.isdigit() else 2**attempt)
+                continue
+            if r.status_code >= 400:
+                raise RuntimeError(f"{provider} API returned HTTP {r.status_code}: {_error_detail(r)}")
+            try:
+                data = r.json()
+            except ValueError as e:
+                raise RuntimeError(f"{provider} API returned invalid JSON") from e
+            text = _extract_text(spec["format"], data).strip()
+            if not text:
+                raise RuntimeError(f"{provider} API returned an empty response")
+            return text
+    finally:
+        if owned:
+            client.close()
+
+
+def generate(db, pid, model=None, force=False, provider=None, base_url=None, http=None):
+    """Create and store the report for period `pid` via the configured API provider. Returns the markdown."""
     if exists(db, pid) and not force:
         return get(db, pid)["markdown"]
-    model = model or config.load()["report"]["model"]
+    prov, mod, api_key, url = resolve_provider(provider, model, base_url)
     period_stats = stats.summary(db, pid)
-    markdown = run_claude(build_prompt(period_stats), model)
-    store(db, pid, markdown, period_stats, model)
+    markdown = call_llm(build_prompt(period_stats), prov, mod, api_key, base_url=url, http=http)
+    store(db, pid, markdown, period_stats, f"{prov}/{mod}")
     return markdown
+
+
+def grade(db, pid, model=None, provider=None, base_url=None, http=None):
+    """Grade the stored report for period `pid` via the configured API provider. Returns (score, reason)."""
+    prov, mod, api_key, url = resolve_provider(provider, model, base_url)
+    answer = call_llm(judge_prompt(db, pid), prov, mod, api_key, base_url=url, http=http)
+    score, reason = parse_grade(answer)
+    store_grade(db, pid, score, reason)
+    return score, reason
 
 
 def _now():
@@ -226,21 +398,33 @@ def _default_week():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--check", action="store_true", help="verify report provider and API key configuration")
     g.add_argument("--week-id", action="store_true", help="print the last full ISO week id")
     g.add_argument("--due", action="store_true", help="print the ids of the last full week, month, quarter and year "
                                                       "that have no report yet, one per line")
     g.add_argument("--ungraded", action="store_true", help="print the ids of stored reports that have no grade yet")
     g.add_argument("--judge-prompt", metavar="ID", help="print the grading prompt for period ID's stored report")
+    g.add_argument("--grade", metavar="ID", help="grade period ID's stored report via the configured provider API")
     g.add_argument("--store-grade", metavar="ID", help="store the judge's JSON answer read from stdin as period ID's grade")
     g.add_argument("--exists", metavar="ID", help="exit 0 if a report for period ID is stored, else 1")
     g.add_argument("--prompt", metavar="ID", help="print the prompt (stats included) for period ID")
     g.add_argument("--store", metavar="ID", help="store markdown read from stdin as period ID's report")
     g.add_argument("--failed", metavar="ID", help="record the failure reason read from stdin for period ID")
-    g.add_argument("--generate", action="store_true", help="generate with the local claude CLI")
+    g.add_argument("--generate", action="store_true", help="generate via the configured provider API")
     ap.add_argument("--period", "--week", dest="period", help="with --generate: period id (default: last full week)")
-    ap.add_argument("--model", help="model alias for the CLI (default: [report] model in config.toml)")
+    ap.add_argument("--provider", help="provider name (anthropic, openai, gemini, mistral, xai; default: [report] provider or auto-detect)")
+    ap.add_argument("--model", help="model id (default: [report] model in config.toml or provider default)")
     ap.add_argument("--force", action="store_true", help="with --generate: replace an existing report")
     args = ap.parse_args()
+
+    if args.check:
+        try:
+            prov, mod, _, _ = resolve_provider(args.provider, args.model)
+        except RuntimeError as e:
+            sys.exit(str(e))
+        print(f"{prov}/{mod}")
+        return
+
     db = connect(DB_PATH)
 
     if args.week_id:
@@ -251,6 +435,12 @@ def main():
         print("\n".join(ungraded(db)))
     elif args.judge_prompt:
         print(judge_prompt(db, args.judge_prompt))
+    elif args.grade:
+        try:
+            score, _ = grade(db, args.grade, args.model, args.provider)
+        except (RuntimeError, ValueError, KeyError, TypeError) as e:
+            sys.exit(f"unusable grade: {e}")
+        print(f"graded {args.grade}: {score}/10")
     elif args.store_grade:
         try:
             score, reason = parse_grade(sys.stdin.read())
@@ -269,11 +459,15 @@ def main():
         markdown = sys.stdin.read()
         if not markdown.strip():
             sys.exit("empty report, nothing stored")
-        store(db, args.store, markdown, stats.summary(db, args.store), args.model or config.load()["report"]["model"])
+        store(db, args.store, markdown, stats.summary(db, args.store),
+              args.model or config.load()["report"]["model"] or "unknown")
         print(f"stored {args.store}")
     else:
         pid = args.period or _default_week()
-        generate(db, pid, args.model, args.force)
+        try:
+            generate(db, pid, args.model, args.force, args.provider)
+        except RuntimeError as e:
+            sys.exit(str(e))
         print(f"stored {pid}")
 
 
