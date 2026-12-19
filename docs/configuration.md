@@ -17,7 +17,7 @@ It gives you three values: Client ID, Client secret and Account ID. They go into
 | `DASHBOARD_PASSWORD` | | Optional login page for the whole dashboard, see [Access](deployment.md#access-and-the-login-page) |
 | `ADMIN_PASSWORD` | | Optional. Unlocks the few things the dashboard can change (manual charge costs); without it editing is off. Generate one with `openssl rand -base64 18`. Both password variables accept an Argon2 hash, see [Access](deployment.md#access-and-the-login-page) |
 
-Optional environment variables: `DB_PATH` (default `data/telemetry.db`, `/data/telemetry.db` in Docker), `CONFIG_PATH` (default `config.toml`, `/data/config.toml` in Docker), `BATTERY_KWH` (usable capacity used for energy estimates, default 78, unverified), `POLESTAR_VIN` (pick one car when the account has more than one), `BIND_ADDR` (address the dashboard binds to, default `127.0.0.1`), `PORT` (host port for the dashboard, default `8501`), `DATA_DIR` (Docker volume name or host directory mounted at `/data`, default `telemetry`), `PUID` and `PGID` (container user/group IDs, default `10001`), `CLAUDE_BIN` (path of the `claude` CLI for `deploy/report.sh`), `NOTIFY_URL` (ntfy-style failure/recovery notifications, see [Stale-data alert](deployment.md#stale-data-alert-and-health-checks)), `HEARTBEAT_URL` (Healthchecks.io ping URL for the collector), `BACKUP_DIR` (default `/data/backups` in Docker, `~/polestar-backups` in `deploy/backup.sh`), `BACKUP_KEEP` (number of automatic backups kept, default `14`; `0` disables automatic backups), `BACKUP_INTERVAL_HOURS` (hours between automatic backups, default `24`), `KEEP` (number of copies kept by `deploy/backup.sh`, default `14`), `COMPOSE` (Compose command for `deploy/` scripts, default `docker compose`), `COLLECTOR_SERVICE` (Compose service name for `deploy/` scripts, default `collector`), `POLESTAR_MOCK=1` (show the design mock-up tabs on synthetic data).
+Optional environment variables: `DB_PATH` (default `data/telemetry.db`, `/data/telemetry.db` in Docker), `CONFIG_PATH` (default `config.toml`, `/data/config.toml` in Docker), `BATTERY_KWH` (usable capacity used for energy estimates, default 78, unverified), `POLESTAR_VIN` (pick one car when the account has more than one; also skips `/v1/vehicles` calls), `BIND_ADDR` (address the dashboard binds to, default `127.0.0.1`), `PORT` (host port for the dashboard, default `8501`), `DATA_DIR` (Docker volume name or host directory mounted at `/data`, default `telemetry`), `PUID` and `PGID` (container user/group IDs, default `10001`), `CLAUDE_BIN` (path of the `claude` CLI for `deploy/report.sh`), `NOTIFY_URL` (ntfy-style failure/recovery notifications, see [Stale-data alert](deployment.md#stale-data-alert-and-health-checks)), `HEARTBEAT_URL` (Healthchecks.io ping URL for the collector), `BACKUP_DIR` (default `/data/backups` in Docker, `~/polestar-backups` in `deploy/backup.sh`), `BACKUP_KEEP` (number of automatic backups kept, default `14`; `0` disables automatic backups), `BACKUP_INTERVAL_HOURS` (hours between automatic backups, default `24`), `KEEP` (number of copies kept by `deploy/backup.sh`, default `14`), `COMPOSE` (Compose command for `deploy/` scripts, default `docker compose`), `COLLECTOR_SERVICE` (Compose service name for `deploy/` scripts, default `collector`), `POLESTAR_MOCK=1` (show the design mock-up tabs on synthetic data).
 
 ## `config.toml`
 
@@ -40,15 +40,15 @@ The [Polestar Data Portal](https://data-portal.polestar.com/) API credentials ov
 - No historical data access
 - No freshness guarantees
 
-Each poll cycle makes **15 requests** (`GET /v1/vehicles` plus 14 telemetry and charging domains), which caps polling at **666 cycles/day** shared across every client using the same account credentials (for example `evcc` or Home Assistant).
+Each poll cycle makes **14 requests** (one per telemetry and charging domain; `GET /v1/vehicles` is cached for 24 hours and skipped entirely when `POLESTAR_VIN` is set), which caps polling at **714 cycles/day** shared across every client using the same account credentials (for example `evcc` or Home Assistant). On HTTP `429`, the collector stops the current cycle immediately and applies exponential backoff across cycles (respecting `Retry-After`).
 
-The daily cap is the binding limit. With the default `300` / `60` intervals, a single client stays under 10,000 requests/day up to just under 8 hours (~7.9 h) of active driving or DC charging per day. AC charging uses `POLL_INTERVAL` (idle), so overnight AC charges do not consume active polling budget; only long road trips (more than ~7.9 h of driving and DC charging in one day) can cross that threshold, where raising `POLL_INTERVAL_ACTIVE` to 90–120 s provides more headroom.
+The daily cap is the binding limit. With the default `300` / `60` intervals, a single client stays under 10,000 requests/day up to just under 9 hours (~8.9 h) of active driving or DC charging per day. AC charging uses `POLL_INTERVAL` (idle), so overnight AC charges do not consume active polling budget; only long road trips (more than ~8.9 h of driving and DC charging in one day) can cross that threshold, where raising `POLL_INTERVAL_ACTIVE` to 90–120 s provides more headroom.
 
 Estimated daily requests for a single client:
 
 | Preset | `POLL_INTERVAL` (idle/AC) | `POLL_INTERVAL_ACTIVE` (driving/DC) | 4 h active + 20 h idle | 12 h active + 12 h idle | Max active / day (< 10k) |
 |---|---:|---:|---:|---:|---:|
-| Default | `300` | `60` | 7,200 / day | 12,960 / day | ~7.9 h |
-| Long-road-trip safe | `300` | `120` | 5,400 / day | 7,560 / day | ~21 h |
-| Finer active resolution | `600` | `90` | 4,200 / day | 8,280 / day | ~15.3 h |
-| Cannot breach 10,000/day | `300` | `150` | 5,040 / day | 6,480 / day | 24 h (8,640 max) |
+| Default | `300` | `60` | 6,720 / day | 12,096 / day | ~8.9 h |
+| Long-road-trip safe | `300` | `120` | 5,040 / day | 7,056 / day | ~23.7 h |
+| Finer active resolution | `600` | `90` | 3,920 / day | 7,728 / day | ~16.8 h |
+| Cannot breach 10,000/day | `300` | `150` | 4,704 / day | 6,048 / day | 24 h (8,064 max) |

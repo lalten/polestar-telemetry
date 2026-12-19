@@ -1,3 +1,6 @@
+from datetime import datetime, timezone
+from email.utils import format_datetime
+
 import httpx
 import pytest
 
@@ -22,8 +25,10 @@ class FakeClient:
     """Scripted telemetry: `behaviour[domain]` is a payload dict or an exception to raise."""
     def __init__(self, behaviour, vins=(VIN,)):
         self.behaviour, self.vins, self.polled = behaviour, list(vins), []
+        self.vehicles_calls = 0
 
     def vehicles(self):
+        self.vehicles_calls += 1
         return {"data": self.vins}
 
     def telemetry(self, vin, domain):
@@ -34,8 +39,12 @@ class FakeClient:
         return {"data": b}
 
 
-def status_error(code):
-    return httpx.HTTPStatusError("x", request=httpx.Request("GET", "http://t"), response=httpx.Response(code))
+def status_error(code, headers=None):
+    return httpx.HTTPStatusError(
+        "x",
+        request=httpx.Request("GET", "http://t"),
+        response=httpx.Response(code, headers=headers),
+    )
 
 
 def test_store_dedupes_on_meta_event_id(db):
@@ -126,12 +135,14 @@ def test_collect_once_filters_vin_when_configured(db, tmp_path, monkeypatch):
     monkeypatch.setenv("POLESTAR_VIN", vin2)
     c1 = FakeClient({}, vins=[VIN, vin2])
     collect.collect_once(c1, db)
+    assert c1.vehicles_calls == 0
     assert {v for v, _ in c1.polled} == {vin2}
     assert db.execute("SELECT DISTINCT vin FROM snapshots").fetchall() == [(vin2,)]
 
     monkeypatch.delenv("POLESTAR_VIN")
     c2 = FakeClient({}, vins=[VIN, vin2])
     collect.collect_once(c2, db)
+    assert c2.vehicles_calls == 1
     assert {v for v, _ in c2.polled} == {VIN, vin2}
     assert {r[0] for r in db.execute("SELECT DISTINCT vin FROM snapshots")} == {VIN, vin2}
 
@@ -211,3 +222,76 @@ def test_main_logs_detailed_http_status_error(db, tmp_path, monkeypatch, capsys)
     collect.main()
     out = capsys.readouterr().out
     assert "error: HTTP 401 POST /eu-north-1/data-portal/m2m/token (invalid_client: Invalid client credentials)" in out
+
+
+def test_429_stops_poll_cycle_immediately_and_commits_earlier_domains(db, tmp_path, capsys):
+    client = FakeClient({"odometer": status_error(429, {"Retry-After": "120"})})
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        collect.collect_once(client, db)
+    assert exc.value.response.status_code == 429
+    assert [d for _, d in client.polled] == ["battery", "odometer"]
+    assert count(connect(str(tmp_path / "t.db")), "battery") == 1
+    assert "odometer: HTTP 429" in capsys.readouterr().out
+
+
+def test_429_on_first_domain_does_not_mark_fresh(db):
+    from polestar import freshness
+    client = FakeClient({"battery": status_error(429)})
+    with pytest.raises(httpx.HTTPStatusError):
+        collect.collect_once(client, db)
+    assert [d for _, d in client.polled] == ["battery"]
+    assert freshness.age_seconds(db) is None
+
+
+def test_backoff_seconds():
+    assert collect.backoff_seconds(300, 1) == 600
+    assert collect.backoff_seconds(300, 2) == 1200
+    assert collect.backoff_seconds(300, 3) == 2400
+    assert collect.backoff_seconds(300, 4) == collect.MAX_BACKOFF
+    assert collect.backoff_seconds(300, 10) == collect.MAX_BACKOFF
+    assert collect.backoff_seconds(7200, 1) == 7200
+    assert collect.backoff_seconds(300, 1, retry_after=900) == 900
+    assert collect.backoff_seconds(300, 1, retry_after=5000) == 5000
+    assert collect.backoff_seconds(300, 3, retry_after=10) == 2400
+
+
+def test_run_respects_retry_after_and_backs_off_across_cycles(db, tmp_path, monkeypatch):
+    from polestar import client as client_mod
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
+    monkeypatch.delenv("POLESTAR_VIN", raising=False)
+    monkeypatch.delenv("BACKUP_DIR", raising=False)
+    monkeypatch.delenv("HEARTBEAT_URL", raising=False)
+    monkeypatch.delenv("NOTIFY_URL", raising=False)
+    now = 1_700_000_000.0
+    http_date = format_datetime(datetime.fromtimestamp(now + 950, tz=timezone.utc), usegmt=True)
+    monkeypatch.setattr(client_mod.time, "time", lambda: now)
+
+    steps = iter([
+        FakeClient({"battery": status_error(429, {"Retry-After": "900"})}),
+        FakeClient({"battery": status_error(429)}),
+        FakeClient({"battery": status_error(429, {"Retry-After": "10"})}),
+        FakeClient({}),
+        FakeClient({"battery": status_error(429, {"Retry-After": http_date})}),
+    ])
+
+    class SteppingClient:
+        def vehicles(self):
+            self._cur = next(steps)
+            return self._cur.vehicles()
+
+        def telemetry(self, vin, domain):
+            return self._cur.telemetry(vin, domain)
+
+    sleeps = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) >= 5:
+            raise StopIteration
+
+    monkeypatch.setattr(collect.time, "sleep", fake_sleep)
+    with pytest.raises(StopIteration):
+        collect.run(SteppingClient(), db)
+
+    assert sleeps[:4] == [900, 1200, 2400, 300]
+    assert sleeps[4] == pytest.approx(950, abs=1.0)
