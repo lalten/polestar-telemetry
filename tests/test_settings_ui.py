@@ -45,6 +45,17 @@ def app(demo_db, monkeypatch):
         "REPORT_PROVIDER",
         "REPORT_MODEL",
         "REPORT_BASE_URL",
+        "REPORT_ANTHROPIC_API_KEY",
+        "REPORT_OPENAI_API_KEY",
+        "REPORT_GEMINI_API_KEY",
+        "REPORT_MISTRAL_API_KEY",
+        "REPORT_XAI_API_KEY",
+        "POLESTAR_APP_ID",
+        "POLESTAR_SECRET",
+        "POLESTAR_ACCOUNT_ID",
+        "POLESTAR_M2M_ENDPOINT",
+        "ALERTS_HEARTBEAT_URL",
+        "ALERTS_NOTIFY_URL",
     ):
         monkeypatch.delenv(var, raising=False)
     at = AppTest.from_file(str(Path(__file__).parent.parent / "app.py"), default_timeout=120)
@@ -132,3 +143,58 @@ def test_admin_can_save_and_reset_general_polling_thresholds_reports(app, demo_d
     with collect.connect(demo_db) as db:
         ov = settings.load_overrides(db)
     assert "timezone" not in ov and "battery_kwh" not in ov and "polestar.vin" not in ov
+
+
+def test_admin_can_set_and_clear_secrets_without_echoing_them(app, demo_db, monkeypatch):
+    monkeypatch.setenv("POLESTAR_APP_ID", "env-app-id")
+    at = app.run()
+    assert not at.exception
+
+    # Status reflects env value before override
+    assert any("Set via env or config" in t.label for t in at.text_input if t.key == "secret_polestar.app_id")
+    assert any("Not set" in t.label for t in at.text_input if t.key == "secret_polestar.secret")
+
+    # Save Polestar secret, LLM API key, and alert URL
+    secret_val = "super-secret-polestar-value-123"
+    llm_val = "sk-ant-test-secret-456"
+    alert_val = "https://ntfy.example.com/private-topic-789"
+
+    at.text_input(key="secret_polestar.secret").set_value(secret_val)
+    next(b for b in at.button if b.label == "Save Polestar credentials").click().run()
+    assert not at.exception
+
+    at.text_input(key="secret_report.anthropic_api_key").set_value(llm_val)
+    next(b for b in at.button if b.label == "Save LLM keys").click().run()
+    assert not at.exception
+
+    at.text_input(key="secret_alerts.notify_url").set_value(alert_val)
+    next(b for b in at.button if b.label == "Save alert URLs").click().run()
+    assert not at.exception
+
+    # Effective config picks up all three
+    cfg = config.load()
+    assert cfg["polestar"]["secret"] == secret_val
+    assert cfg["polestar"]["app_id"] == "env-app-id"
+    assert cfg["report"]["anthropic_api_key"] == llm_val
+    assert cfg["alerts"]["notify_url"] == alert_val
+
+    # None of the secret values are echoed back into any rendered text/input/caption/markdown
+    rendered_text = " ".join(
+        [str(t.value) for t in at.text_input]
+        + [m.value for m in at.markdown]
+        + [c.value for c in at.caption]
+        + [s.value for s in at.success]
+    )
+    assert secret_val not in rendered_text
+    assert llm_val not in rendered_text
+    assert alert_val not in rendered_text
+    assert "Set in UI" in at.text_input(key="secret_polestar.secret").label
+
+    # Submitting blank inputs leaves existing secrets untouched
+    next(b for b in at.button if b.label == "Save Polestar credentials").click().run()
+    assert config.load()["polestar"]["secret"] == secret_val
+
+    # Clearing removes override
+    at.button(key="clear_polestar.secret").click().run()
+    assert not at.exception
+    assert config.load()["polestar"]["secret"] is None
