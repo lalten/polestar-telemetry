@@ -23,10 +23,32 @@ Optional environment variables: `DB_PATH` (default `data/telemetry.db`, `/data/t
 
 Personal and gitignored; copy [`config.example.toml`](../config.example.toml). It is re-read on every poll, so edits apply without a restart.
 
-- **Polling:** `[poll] interval` and `interval_active` are the seconds between polls when idle and while charging or driving (defaults 300 and 60). The collector flags `--interval` and `--interval-active` take precedence.
+- **Polling:** `[poll] interval` and `interval_active` are the seconds between polls when idle and while charging or driving (defaults 300 and 60; overridden by `POLL_INTERVAL` / `POLL_INTERVAL_ACTIVE` or the collector flags `--interval` / `--interval-active`). See [API rate limits and polling](#api-rate-limits-and-polling).
 - **Locations and prices:** one `[[location]]` per place with `name`, `lat`, `lon`, `radius_m` and `price_per_kwh`. A charge session is priced by the position the car last reported before it started.
   - Optional `[[location.tariff]]` sub-tables give time-of-use pricing: `from`, `to`, `price_per_kwh` and an optional `days` list such as `["sat", "sun"]`. Windows may cross midnight, and `from = to` means the whole day. Each reading interval of a session is priced separately.
   - Optional `session_fee` is a fixed amount added once to each charging session at that place.
   - `[pricing] default_price_per_kwh` covers charges away from any listed place. When unset, the cost there is unknown.
 - **Clock:** a top-level `timezone` (default `Europe/Paris`) sets the time shown in the dashboard and the clock for tariffs and weeks. The server containers run in UTC, so this matters.
 - **Other tables:** `[report]` has `enabled` (default `true`; `false` hides the Report tab and makes the report script exit without calling Claude), `timezone` and `model` (Claude Code model alias). `[service]` has `warn_days` and `warn_km` for the service-due warning. `[alerts]` has `stale_hours` (default 6), the limit for the [stale-data alert](deployment.md#stale-data-alert). `[air]` has `good` and `moderate`, the PM2.5 limits for the Air tab (defaults 5 and 15, after the WHO 2021 guidelines; the unit is assumed to be µg/m³). `[co2]` has `g_per_kwh`, which enables CO2 figures in Insights.
+
+## API rate limits and polling
+
+The [Polestar Data Portal](https://data-portal.polestar.com/) API credentials overview lists the following limits per account:
+
+- **10,000 requests/day**
+- **100 requests/minute** burst limit
+- No historical data access
+- No freshness guarantees
+
+Each poll cycle makes **15 requests** (`GET /v1/vehicles` plus 14 telemetry and charging domains), which caps polling at **666 cycles/day** shared across every client using the same account credentials (for example `evcc` or Home Assistant).
+
+The daily cap is the binding limit. With the default `300` / `60` intervals, a single client stays under 10,000 requests/day up to just under 8 hours (~7.9 h) of active driving or charging per day. Because `is_active()` stays true for the entire time the car is charging, long overnight AC charges or road trips can cross that threshold. Battery events only arrive roughly every 2–6 minutes while charging, so raising `POLL_INTERVAL_ACTIVE` to 90–120 s keeps nearly the same resolution with much more headroom.
+
+Estimated daily requests for a single client:
+
+| Preset | `POLL_INTERVAL` (idle) | `POLL_INTERVAL_ACTIVE` (driving/charging) | 4 h active + 20 h idle | 12 h active + 12 h idle | Max active / day (< 10k) |
+|---|---:|---:|---:|---:|---:|
+| Default | `300` | `60` | 7,200 / day | 12,960 / day | ~7.9 h |
+| Overnight-charge safe | `300` | `120` | 5,400 / day | 7,560 / day | ~21 h |
+| Finer active resolution | `600` | `90` | 4,200 / day | 8,280 / day | ~15.3 h |
+| Cannot breach 10,000/day | `300` | `150` | 5,040 / day | 6,480 / day | 24 h (8,640 max) |

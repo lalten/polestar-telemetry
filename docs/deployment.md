@@ -115,6 +115,7 @@ If a run fails (for example, the CLI login expired), the Report tab keeps the pr
 ## Troubleshooting
 
 - **Status and logs:** `docker compose ps`, `docker compose logs -f collector` (one line per poll with new row counts per domain), and `docker compose logs -f app`.
+- **Collector logs `HTTP 429`:** the Polestar Data Portal enforces 10,000 requests/day (100/min burst), shared across all clients on the same account. Each poll makes 15 requests, so raise `POLL_INTERVAL` / `POLL_INTERVAL_ACTIVE` (e.g. `300` / `120`) and wait for the daily quota window to reset. See [API rate limits and polling](configuration.md#api-rate-limits-and-polling).
 - **Permission denied on `/data`:** with a host bind mount (`DATA_DIR`), make sure `PUID:PGID` matches the owner of that folder on the host (or unset `DATA_DIR` to use the named volume).
 - **A domain returning 404** (e.g. saved charge locations on some cars) is skipped silently by design.
 - **A report was "stored" but the Report tab doesn't show it:** it probably went into a local DB via `mise run report`. Run `FORCE=1 deploy/report.sh <period-id>`.
