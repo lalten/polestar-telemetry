@@ -98,7 +98,7 @@ mise run app                        # dashboard on http://localhost:8501
 | [Configuration](docs/configuration.md) | Credentials, environment variables, `config.toml` (prices, tariffs, timezone) |
 | [The dashboard](docs/dashboard.md) | What each tab shows and how the data behaves |
 | [Database](docs/database.md) | The SQLite schema as a diagram, who writes each table, and the keys that outlive the data |
-| [Data exports](docs/data-export.md) | What the Polestar Data Portal export contains (`vts.json`, `chronos.json`, and `request_rvdc` UDS DIDs) |
+| [Data exports](docs/data-export.md) | Polestar Data Portal exports (`vts.json`, `chronos.json`, `request_rvdc`), Journey Log exports, and route-tracking alternatives |
 | [Deployment](docs/deployment.md) | Containers, boot persistence, login page, backups, updates, period reports, troubleshooting |
 | [Development](docs/development.md) | Tests, README images, code layout |
 | [`SECURITY.md`](SECURITY.md) | What to know before exposing the dashboard, and how to report a vulnerability |
