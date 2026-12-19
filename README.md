@@ -82,9 +82,9 @@ Open <http://127.0.0.1:8501>. The first data appears after the first poll (up to
 ### Run from source (development)
 
 ```sh
-mise run setup && mise run smoke    # install, then check credentials (prints field names only)
-mise run watch                      # collect in a loop
-mise run app                        # dashboard on http://localhost:8501
+uv sync && uv run python smoke.py          # install, then check credentials (prints field names only)
+uv run python -m polestar.collect --loop    # collect in a loop
+uv run python -m polestar.serve             # dashboard on http://localhost:8501
 ```
 
 ## Documentation
