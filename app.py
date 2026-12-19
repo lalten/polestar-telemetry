@@ -224,18 +224,7 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
     if expanded is None:
         expanded = not reports and admin.configured()
     with st.expander("Generate report", expanded=expanded):
-        if not admin.configured():
-            st.caption(":material/lock: Report generation from the dashboard is off. Set `ADMIN_PASSWORD` in `.env` and restart to enable it.")
-            return
-        if not admin.unlocked(st.session_state):
-            with st.form("admin_unlock_report", clear_on_submit=True, border=False):
-                pw = st.text_input("Admin password", type="password", key="admin_pw_report", max_chars=admin.MAX_PASSWORD_BYTES)
-                if st.form_submit_button("Unlock"):
-                    problem = admin.unlock(st.session_state, pw)
-                    if problem:
-                        st.error(problem)
-                    else:
-                        st.rerun()
+        if not views.admin_gate("report", off_caption=":material/lock: Report generation from the dashboard is off. Set `ADMIN_PASSWORD` in `.env` and restart to enable it."):
             return
         cfg = config.load()
         model_label, provider_err = report.provider_status(cfg)
@@ -356,9 +345,7 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                 st.caption(f"Daily at {sched['time']} {cfg['report']['timezone']} ({source}){checked}. Applies on the next collector poll.")
             else:
                 st.caption(f"Automatic reports are off ({source}){checked}. Applies on the next collector poll.")
-        if st.button("Lock", key="admin_lock_report", type="tertiary"):
-            admin.lock(st.session_state)
-            st.rerun()
+        views.admin_lock_button("report")
 
 
 if REPORT_ON:
@@ -496,18 +483,7 @@ with tab_charge:
                    f"{s['kwh_from_power']:.1f} kWh from power / {s['kwh_from_soc']:.1f} kWh from SoC. "
                    f"{place}: {cost}.")
         with st.expander("Correct the location or cost", expanded=bool(s["manual"] or s["location_manual"])):
-            if not admin.configured():
-                st.caption(":material/lock: Editing is off. Set `ADMIN_PASSWORD` in `.env` and restart to enable it.")
-            elif not admin.unlocked(st.session_state):
-                with st.form("admin_unlock", clear_on_submit=True, border=False):
-                    pw = st.text_input("Admin password", type="password", max_chars=admin.MAX_PASSWORD_BYTES)
-                    if st.form_submit_button("Unlock"):
-                        problem = admin.unlock(st.session_state, pw)
-                        if problem:
-                            st.error(problem)
-                        else:
-                            st.rerun()
-            else:
+            if views.admin_gate("charging"):
                 sk = costs.key(s["start"])
                 names = [x["name"] for x in config.load()["locations"]]
                 other = "Other place…"
@@ -549,9 +525,7 @@ with tab_charge:
                         costs.clear(wdb, sk)
                     st.session_state.pop(f"cost_{sk}", None)
                     st.rerun()
-                if st.button("Lock", key="admin_lock", type="tertiary"):
-                    admin.lock(st.session_state)
-                    st.rerun()
+                views.admin_lock_button("charging")
         with st.expander("Table"):
             views.table(sessions)
 

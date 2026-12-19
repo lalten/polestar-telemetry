@@ -15,7 +15,7 @@ import streamlit as st
 
 from . import admin, config, place_labels, theme
 from .collect import connect
-from .views import empty, rgba, table
+from .views import admin_gate, admin_lock_button, empty, rgba, table
 
 CLUSTER_M = 150          # parked positions closer than this (and outside any configured location) are one place
 MAX_DAYS = 60            # the day scrubber holds one Plotly frame per day, so keep it light
@@ -260,18 +260,7 @@ def edit_labels(seeds, saved, arrivals, db_path):
     """Name a grouped place, behind the admin password (the same session unlock as the manual charge costs)."""
     if not seeds:
         st.caption("Every place already has a name from config.toml.")
-    elif not admin.configured():
-        st.caption(":material/lock: Editing is off. Set `ADMIN_PASSWORD` in `.env` and restart to enable it.")
-    elif not admin.unlocked(st.session_state):
-        with st.form("admin_unlock_path", clear_on_submit=True, border=False):
-            pw = st.text_input("Admin password", type="password", key="admin_pw_path", max_chars=admin.MAX_PASSWORD_BYTES)
-            if st.form_submit_button("Unlock"):
-                problem = admin.unlock(st.session_state, pw)
-                if problem:
-                    st.error(problem)
-                else:
-                    st.rerun()
-    else:
+    elif admin_gate("path"):
         name = st.selectbox("Place", list(seeds), key="path_label_pick",
                             format_func=lambda n: f"{n} ({int(arrivals.get(n, 0))} arrivals)")
         seed = seeds[name]
@@ -291,9 +280,7 @@ def edit_labels(seeds, saved, arrivals, db_path):
                 place_labels.clear(wdb, seed)
             st.session_state.pop(f"path_label_{seed}", None)
             st.rerun()
-        if st.button("Lock", key="admin_lock_path", type="tertiary"):
-            admin.lock(st.session_state)
-            st.rerun()
+        admin_lock_button("path")
 
 
 def render(trip_table, location, cfg, period_days, tz, saved=None, db_path=None):

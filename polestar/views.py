@@ -8,7 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from polestar import charging, config, theme
+from polestar import admin, charging, config, theme
 
 
 def rgba(hex_color, alpha):
@@ -302,3 +302,28 @@ def charging_notes(db, b, charging_now, now, cfg, location):
                 later = f"; the cheaper €{config.price_at(loc, nxt):.2f} rate starts at {nxt:%H:%M}" if nxt else ""
                 notes.append(f":orange[:material/savings: Charging at the peak rate (€{price:.2f}/kWh){later}]")
     return notes
+
+
+def admin_gate(key, off_caption=None):
+    """Gate an editing panel behind ADMIN_PASSWORD; returns True when unlocked."""
+    if admin.unlocked(st.session_state):
+        return True
+    if not admin.configured():
+        st.caption(off_caption or ":material/lock: Editing is off. Set `ADMIN_PASSWORD` in `.env` and restart to enable it.")
+        return False
+    with st.form(f"admin_unlock_{key}", clear_on_submit=True, border=False):
+        pw = st.text_input("Admin password", type="password", key=f"admin_pw_{key}", max_chars=admin.MAX_PASSWORD_BYTES)
+        if st.form_submit_button("Unlock"):
+            problem = admin.unlock(st.session_state, pw)
+            if problem:
+                st.error(problem)
+            else:
+                st.rerun()
+    return False
+
+
+def admin_lock_button(key):
+    """Render the tertiary Lock button that ends the current admin unlock session."""
+    if st.button("Lock", key=f"admin_lock_{key}", type="tertiary"):
+        admin.lock(st.session_state)
+        st.rerun()
