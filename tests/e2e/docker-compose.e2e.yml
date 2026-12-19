@@ -1,0 +1,61 @@
+services:
+  mock:
+    image: ${E2E_IMAGE:-polestar-telemetry:ci}
+    command: ["python", "/mock/mock_server.py"]
+    volumes:
+      - ./tests/e2e/mock_server.py:/mock/mock_server.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/_mock/health', timeout=2)"]
+      interval: 1s
+      timeout: 3s
+      retries: 15
+
+  collector:
+    image: ${E2E_IMAGE:-polestar-telemetry:ci}
+    depends_on:
+      mock:
+        condition: service_healthy
+    environment:
+      POLESTAR_M2M_ENDPOINT: http://mock:8080
+      POLESTAR_APP_ID: e2e-app
+      POLESTAR_SECRET: e2e-secret
+      POLESTAR_ACCOUNT_ID: e2e-account
+      POLL_INTERVAL: "2"
+      POLL_INTERVAL_ACTIVE: "2"
+      ALERTS_HEARTBEAT_URL: http://mock:8080/heartbeat
+      ALERTS_NOTIFY_URL: http://mock:8080/notify
+      TIMEZONE: UTC
+    healthcheck:
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  app:
+    image: ${E2E_IMAGE:-polestar-telemetry:ci}
+    environment:
+      TIMEZONE: UTC
+    healthcheck:
+      interval: 2s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  e2e:
+    image: ${E2E_IMAGE:-polestar-telemetry:ci}
+    command: ["python", "/e2e/check.py"]
+    depends_on:
+      mock:
+        condition: service_healthy
+      collector:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+    environment:
+      REPORT_PROVIDER: openai
+      REPORT_OPENAI_API_KEY: e2e-llm-key
+      REPORT_BASE_URL: http://mock:8080/v1
+      TIMEZONE: UTC
+    volumes:
+      - ./tests/e2e:/e2e:ro
+      - ${DATA_DIR:-telemetry}:/data
+    restart: "no"

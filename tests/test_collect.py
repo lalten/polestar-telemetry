@@ -406,3 +406,15 @@ interval_hours = 24
     with pytest.raises(StopIteration):
         collect.run(FakeClient({}), db)
     assert not bkp_env.exists()
+
+
+def test_run_stops_immediately_when_stop_event_set(db, monkeypatch, tmp_path):
+    import threading
+
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
+    monkeypatch.setenv("BACKUP_DIR", "")
+    monkeypatch.setenv("ALERTS_HEARTBEAT_URL", "")
+    monkeypatch.setenv("ALERTS_NOTIFY_URL", "")
+    stop = threading.Event()
+    stop.set()
+    collect.run(FakeClient({}), db, interval=3600, stop=stop)
