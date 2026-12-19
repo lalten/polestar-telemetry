@@ -55,8 +55,9 @@ jobs:
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=min,ignore-error=true' || '' }}
       - name: Run Docker Compose E2E tests
         run: |
-          docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml \
-            up --abort-on-container-exit --exit-code-from e2e
+          docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml up -d --wait mock collector app app-noauth
+          docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml run --rm -T --no-deps e2e
+          docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml run --rm -T --no-deps --build browser
       - name: Dump Compose logs on failure
         if: failure()
         run: docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml logs --no-color

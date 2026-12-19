@@ -1,15 +1,27 @@
 """Minimal stdlib HTTP mock for Docker Compose E2E tests (Polestar M2M, alerts, OpenAI LLM)."""
 
 import json
+import secrets
 import signal
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from joserfc import jwt
+from joserfc.jwk import RSAKey
 
 VIN = "E2EVIN00000000001"
 TOKEN = "e2e-token"
 T0 = 1767348000  # 2026-01-02T10:00:00Z (ISO week 2026-W01)
 T1 = T0 + 900
+
+OIDC_KEY = RSAKey.generate_key(2048, parameters={"kid": "e2e", "use": "sig", "alg": "RS256"})
+OIDC_CLIENT_ID = "e2e-client"
+OIDC_REDIRECT_URI = "http://app:8501/oauth2callback"
+OIDC_USER = "admin@example.com"
+OIDC_CODES = {}
 
 LOCK = threading.Lock()
 REQUESTS = []
@@ -89,12 +101,44 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         global STEP
-        path = self.path.split("?", 1)[0]
+        parsed = urlsplit(self.path)
+        path = parsed.path
         if path == "/_mock/health":
             return self._send(200, {"ok": True})
         if path == "/_mock/requests":
             with LOCK:
                 return self._send(200, list(REQUESTS))
+        if path == "/.well-known/openid-configuration":
+            return self._send(
+                200,
+                {
+                    "issuer": "http://mock:8080",
+                    "authorization_endpoint": "http://mock:8080/oidc/authorize",
+                    "token_endpoint": "http://mock:8080/oidc/token",
+                    "jwks_uri": "http://mock:8080/oidc/jwks",
+                    "response_types_supported": ["code"],
+                    "subject_types_supported": ["public"],
+                    "id_token_signing_alg_values_supported": ["RS256"],
+                },
+            )
+        if path == "/oidc/jwks":
+            return self._send(200, {"keys": [OIDC_KEY.as_dict(private=False)]})
+        if path == "/oidc/authorize":
+            qs = parse_qs(parsed.query)
+            if qs.get("redirect_uri", [""])[0] != OIDC_REDIRECT_URI:
+                return self._send(400, {"error": "invalid_redirect_uri"})
+            state = qs.get("state", [""])[0]
+            nonce = qs.get("nonce", [""])[0]
+            code = secrets.token_urlsafe(16)
+            with LOCK:
+                OIDC_CODES[code] = {"email": OIDC_USER, "nonce": nonce}
+            params = {"code": code}
+            if state:
+                params["state"] = state
+            self.send_response(302)
+            self.send_header("Location", f"{OIDC_REDIRECT_URI}?{urlencode(params)}")
+            self.end_headers()
+            return
 
         self._record("GET", path)
         if path in ("/heartbeat", "/heartbeat/fail"):
@@ -122,9 +166,45 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "unknown endpoint"})
 
     def do_POST(self):  # noqa: N802
+        global OIDC_USER
         path = self.path.split("?", 1)[0]
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode("utf-8", errors="replace") if length > 0 else ""
+        if path == "/_mock/oidc-user":
+            data = json.loads(body or "{}")
+            with LOCK:
+                OIDC_USER = data["email"]
+            return self._send(200, {"email": OIDC_USER})
+        if path == "/oidc/token":
+            qs = parse_qs(body)
+            code = qs.get("code", [""])[0]
+            with LOCK:
+                entry = OIDC_CODES.pop(code, None)
+            if entry is None:
+                return self._send(400, {"error": "invalid_grant"})
+            now = int(time.time())
+            claims = {
+                "iss": "http://mock:8080",
+                "sub": entry["email"],
+                "aud": OIDC_CLIENT_ID,
+                "exp": now + 3600,
+                "iat": now,
+                "email": entry["email"],
+                "email_verified": True,
+                "name": entry["email"].split("@")[0],
+            }
+            if entry["nonce"]:
+                claims["nonce"] = entry["nonce"]
+            id_token = jwt.encode({"alg": "RS256", "kid": "e2e"}, claims, OIDC_KEY)
+            return self._send(
+                200,
+                {
+                    "access_token": "e2e-access",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                    "id_token": id_token,
+                },
+            )
         self._record("POST", path, body)
 
         if path == "/token":
