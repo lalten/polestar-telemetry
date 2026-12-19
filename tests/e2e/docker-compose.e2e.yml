@@ -75,6 +75,7 @@ services:
 
   e2e:
     image: ${E2E_IMAGE:-polestar-telemetry:ci}
+    user: "${PUID:-10001}:${PGID:-10001}"
     command: ["python", "/e2e/check.py"]
     depends_on:
       mock:

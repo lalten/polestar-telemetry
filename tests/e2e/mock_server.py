@@ -22,6 +22,7 @@ OIDC_CLIENT_ID = "e2e-client"
 OIDC_REDIRECT_URI = "http://app:8501/oauth2callback"
 OIDC_USER = "admin@example.com"
 OIDC_CODES = {}
+FAIL_API = False
 
 LOCK = threading.Lock()
 REQUESTS = []
@@ -145,6 +146,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, "ok", "text/plain")
         if not self._authed():
             return self._send(401, {"error": "unauthorized"})
+        with LOCK:
+            fail_api = FAIL_API
+        if fail_api and path.startswith("/v1/"):
+            return self._send(500, {"error": "injected failure"})
         if path == "/v1/vehicles":
             return self._send(200, {"data": [VIN]})
 
@@ -166,10 +171,15 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "unknown endpoint"})
 
     def do_POST(self):  # noqa: N802
-        global OIDC_USER
+        global FAIL_API, OIDC_USER
         path = self.path.split("?", 1)[0]
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode("utf-8", errors="replace") if length > 0 else ""
+        if path == "/_mock/fail":
+            data = json.loads(body or "{}")
+            with LOCK:
+                FAIL_API = bool(data.get("fail"))
+            return self._send(200, {"fail": FAIL_API})
         if path == "/_mock/oidc-user":
             data = json.loads(body or "{}")
             with LOCK:
