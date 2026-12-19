@@ -192,21 +192,22 @@ def collect_once(client, db):
 
 
 def is_active(db, vin=None):
-    """True while the car is charging or being driven (latest events)."""
+    """True while the car is being driven or DC charging (latest events); AC charging uses the idle interval."""
     v = config.resolve_vin(db, vin)
     if v is None:
         return False
-
-    def latest(domain, key):
-        row = db.execute(
-            "SELECT json_extract(payload, ?) FROM snapshots WHERE vin = ? AND domain = ? ORDER BY ts DESC LIMIT 1",
-            (f"$.{key}", v, domain),
-        ).fetchone()
-        return row[0] if row else None
-
-    return latest("battery", "chargingStatusV2") in CHARGING_STATES or latest(
-        "availability", "usageMode"
-    ) in ("USAGE_MODE_DRIVING", "USAGE_MODE_ACTIVE", "USAGE_MODE_ENGINE_ON")
+    batt = db.execute(
+        "SELECT json_extract(payload, '$.chargingStatusV2'), json_extract(payload, '$.chargingType') "
+        "FROM snapshots WHERE vin = ? AND domain = 'battery' ORDER BY ts DESC LIMIT 1",
+        (v,),
+    ).fetchone()
+    if batt and batt[0] in CHARGING_STATES and batt[1] != "CHARGING_TYPE_AC":
+        return True
+    avail = db.execute(
+        "SELECT json_extract(payload, '$.usageMode') FROM snapshots WHERE vin = ? AND domain = 'availability' ORDER BY ts DESC LIMIT 1",
+        (v,),
+    ).fetchone()
+    return bool(avail and avail[0] in ("USAGE_MODE_DRIVING", "USAGE_MODE_ACTIVE", "USAGE_MODE_ENGINE_ON"))
 
 
 def main():
@@ -214,8 +215,8 @@ def main():
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--once", action="store_true")
     mode.add_argument("--loop", action="store_true")
-    ap.add_argument("--interval", type=int, help="seconds between polls when idle (overrides config.toml)")
-    ap.add_argument("--interval-active", type=int, help="seconds while charging/driving (overrides config.toml)")
+    ap.add_argument("--interval", type=int, help="seconds between polls when idle or AC charging (overrides config.toml)")
+    ap.add_argument("--interval-active", type=int, help="seconds while driving or DC charging (overrides config.toml)")
     args = ap.parse_args()
 
     client, db = PolestarClient(), connect()

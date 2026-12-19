@@ -23,7 +23,7 @@ Optional environment variables: `DB_PATH` (default `data/telemetry.db`, `/data/t
 
 Personal and gitignored; copy [`config.example.toml`](../config.example.toml). It is re-read on every poll, so edits apply without a restart.
 
-- **Polling:** `[poll] interval` and `interval_active` are the seconds between polls when idle and while charging or driving (defaults 300 and 60; overridden by `POLL_INTERVAL` / `POLL_INTERVAL_ACTIVE` or the collector flags `--interval` / `--interval-active`). See [API rate limits and polling](#api-rate-limits-and-polling).
+- **Polling:** `[poll] interval` and `interval_active` are the seconds between polls when idle or AC charging and while driving or DC charging (defaults 300 and 60; overridden by `POLL_INTERVAL` / `POLL_INTERVAL_ACTIVE` or the collector flags `--interval` / `--interval-active`). See [API rate limits and polling](#api-rate-limits-and-polling).
 - **Locations and prices:** one `[[location]]` per place with `name`, `lat`, `lon`, `radius_m` and `price_per_kwh`. A charge session is priced by the position the car last reported before it started.
   - Optional `[[location.tariff]]` sub-tables give time-of-use pricing: `from`, `to`, `price_per_kwh` and an optional `days` list such as `["sat", "sun"]`. Windows may cross midnight, and `from = to` means the whole day. Each reading interval of a session is priced separately.
   - Optional `session_fee` is a fixed amount added once to each charging session at that place.
@@ -42,13 +42,13 @@ The [Polestar Data Portal](https://data-portal.polestar.com/) API credentials ov
 
 Each poll cycle makes **15 requests** (`GET /v1/vehicles` plus 14 telemetry and charging domains), which caps polling at **666 cycles/day** shared across every client using the same account credentials (for example `evcc` or Home Assistant).
 
-The daily cap is the binding limit. With the default `300` / `60` intervals, a single client stays under 10,000 requests/day up to just under 8 hours (~7.9 h) of active driving or charging per day. Because `is_active()` stays true for the entire time the car is charging, long overnight AC charges or road trips can cross that threshold. Battery events only arrive roughly every 2–6 minutes while charging, so raising `POLL_INTERVAL_ACTIVE` to 90–120 s keeps nearly the same resolution with much more headroom.
+The daily cap is the binding limit. With the default `300` / `60` intervals, a single client stays under 10,000 requests/day up to just under 8 hours (~7.9 h) of active driving or DC charging per day. AC charging uses `POLL_INTERVAL` (idle), so overnight AC charges do not consume active polling budget; only long road trips (more than ~7.9 h of driving and DC charging in one day) can cross that threshold, where raising `POLL_INTERVAL_ACTIVE` to 90–120 s provides more headroom.
 
 Estimated daily requests for a single client:
 
-| Preset | `POLL_INTERVAL` (idle) | `POLL_INTERVAL_ACTIVE` (driving/charging) | 4 h active + 20 h idle | 12 h active + 12 h idle | Max active / day (< 10k) |
+| Preset | `POLL_INTERVAL` (idle/AC) | `POLL_INTERVAL_ACTIVE` (driving/DC) | 4 h active + 20 h idle | 12 h active + 12 h idle | Max active / day (< 10k) |
 |---|---:|---:|---:|---:|---:|
 | Default | `300` | `60` | 7,200 / day | 12,960 / day | ~7.9 h |
-| Overnight-charge safe | `300` | `120` | 5,400 / day | 7,560 / day | ~21 h |
+| Long-road-trip safe | `300` | `120` | 5,400 / day | 7,560 / day | ~21 h |
 | Finer active resolution | `600` | `90` | 4,200 / day | 8,280 / day | ~15.3 h |
 | Cannot breach 10,000/day | `300` | `150` | 5,040 / day | 6,480 / day | 24 h (8,640 max) |

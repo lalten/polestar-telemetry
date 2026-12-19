@@ -5,8 +5,8 @@
 # timezone = "Europe/Paris"   # for time-of-use tariffs and weekly reports (default Europe/Paris)
 
 [poll]
-interval = 300          # seconds between polls when parked/idle
-interval_active = 60    # seconds while charging/driving (~7.9 h active/day under 10,000/day limit; raise to 120 for long AC charges)
+interval = 300          # seconds between polls when parked/idle or AC charging
+interval_active = 60    # seconds while driving or DC charging (~7.9 h active/day under 10,000/day limit)
 
 [service]
 warn_days = 30     # dashboard warning when service is due within this many days...

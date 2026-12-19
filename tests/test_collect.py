@@ -83,13 +83,21 @@ def put(db, domain, ts, **p):
     store(db, VIN, domain, {"timestamp": {"seconds": ts}, "metaEventId": f"{domain}{ts}", **p})
 
 
-def test_is_active_when_charging_or_driving(db):
+def test_is_active_when_driving_or_dc_charging(db):
     assert not collect.is_active(db)
-    put(db, "battery", 1, chargingStatusV2="CHARGING_STATUS_V2_CHARGING")
+    put(db, "battery", 1, chargingStatusV2="CHARGING_STATUS_V2_CHARGING", chargingType="CHARGING_TYPE_AC")
+    assert not collect.is_active(db)
+    put(db, "battery", 2, chargingStatusV2="CHARGING_STATUS_V2_CHARGING", chargingType="CHARGING_TYPE_DC")
     assert collect.is_active(db)
-    put(db, "battery", 2, chargingStatusV2="CHARGING_STATUS_V2_IDLE")
+    put(db, "battery", 3, chargingStatusV2="CHARGING_STATUS_V2_CHARGING")
+    assert collect.is_active(db)
+    put(db, "battery", 4, chargingStatusV2="CHARGING_STATUS_V2_CHARGING", chargingType="CHARGING_TYPE_NONE")
+    assert collect.is_active(db)
+    put(db, "battery", 5, chargingStatusV2="CHARGING_STATUS_V2_IDLE", chargingType="CHARGING_TYPE_DC")
     assert not collect.is_active(db)
-    put(db, "availability", 3, usageMode="USAGE_MODE_DRIVING")
+    put(db, "availability", 6, usageMode="USAGE_MODE_DRIVING")
+    assert collect.is_active(db)
+    put(db, "battery", 7, chargingStatusV2="CHARGING_STATUS_V2_CHARGING", chargingType="CHARGING_TYPE_AC")
     assert collect.is_active(db)
 
 
