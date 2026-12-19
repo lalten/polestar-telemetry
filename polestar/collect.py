@@ -88,6 +88,12 @@ CREATE TABLE IF NOT EXISTS users (
     is_admin INTEGER NOT NULL DEFAULT 0,
     added_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,           -- UI-editable setting key (e.g. "timezone", "poll.interval")
+    value TEXT NOT NULL,            -- JSON-encoded value
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -242,9 +248,21 @@ def run(client, db, interval=None, interval_active=None, once=False, stop=None):
     streak = 0
     while True:
         cfg = config.load()  # re-read each cycle so edits apply without a restart
+        if hasattr(client, "sync_config"):
+            client.sync_config(cfg["polestar"])
         idle = interval or cfg["interval"]
         active = interval_active or cfg["interval_active"]
         stamp = datetime.now(timezone.utc).strftime("%H:%M:%S")
+        if hasattr(client, "configured") and not client.configured:
+            msg = (
+                "missing Polestar API credentials: set POLESTAR_APP_ID and POLESTAR_SECRET "
+                "(or configure them in the dashboard Settings tab)"
+            )
+            if once:
+                raise ValueError(msg)
+            print(stamp, "waiting for credentials:", msg, flush=True)
+            time.sleep(idle)
+            continue
         wait = None
         try:
             print(stamp, "new rows:", collect_once(client, db), flush=True)
@@ -321,8 +339,9 @@ def main():
 
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    client = PolestarClient(allow_unconfigured=True) if args.loop else PolestarClient()
     run(
-        PolestarClient(),
+        client,
         connect(),
         interval=args.interval,
         interval_active=args.interval_active,

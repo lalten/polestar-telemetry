@@ -12,6 +12,9 @@
 - **Air:** cabin PM2.5 with Good, Moderate and High bands (limits in `config.toml` under `[air]`), the readings, a daily mean and range chart, and pre-cleaning cycles. The car's own air index is shown but not judged. The API documents neither its scale nor the PM2.5 unit (µg/m³ is assumed), and the car reports only now and then.
 - **Data:** snapshot counts and freshness per domain, and the latest raw payload.
 - **Users (admins only):** invite users by email to the OIDC allowlist, promote/demote admins, or remove users. Bootstrap admins from `AUTH_ADMINS` / `[auth] admins` cannot be removed here.
+- **Settings (admins only):** edit runtime settings stored in SQLite (overriding env vars and `config.toml` immediately without restarting): general & vehicle (`timezone`, usable battery capacity shared with reports, optional VIN), locations & pricing (default away price, locations with coordinate prefill from known places, session fees, and time-of-use tariffs), polling/alerts/backups (with live daily API request estimate), thresholds & CO₂, reports, and write-only credentials & integrations (Polestar API, LLM API keys, alert URLs). Secrets entered here are never echoed back and are included in automatic SQLite backups. Bootstrap settings (`DB_PATH`, `CONFIG_PATH`, `AUTH_*`, `BACKUP_DIR`) stay env/`config.toml` only.
+
+The collapsed **Account** sidebar holds `Reload data`, the signed-in user and role, and `Sign out`.
 
 The **Period** control under the title filters Trips, Charging, Battery, Insights, Path and Air. Now, Report and Data always show the latest.
 

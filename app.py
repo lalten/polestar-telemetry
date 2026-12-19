@@ -19,6 +19,8 @@ from polestar import (
     insights,
     path,
     report,
+    settings,
+    settings_ui,
     stats,
     theme,
     views,
@@ -78,7 +80,8 @@ if not (email := auth.user_email()):
 if not auth.can_view(DB_PATH):
     _auth_gate("You are not authorized to view this dashboard.", caption=f"Signed in as {email}", action="logout")
 
-LOCAL_TZ = ZoneInfo(config.load()["timezone"])  # not the machine's: the server container runs in UTC
+CFG = config.load()
+LOCAL_TZ = ZoneInfo(CFG["timezone"])  # not the machine's: the server container runs in UTC
 
 
 def manual_costs():
@@ -92,7 +95,7 @@ def manual_locations():
 
 
 def battery_kwh():
-    return st.session_state.get("battery_kwh", derive.default_battery_kwh())
+    return float(CFG["battery_kwh"])
 
 
 @st.cache_data(ttl=60)
@@ -214,16 +217,7 @@ def now_tab():
 
 # ---- sidebar -------------------------------------------------------------
 with st.sidebar:
-    st.header("Settings")
-    st.number_input(
-        "Usable battery (kWh)",
-        40.0,
-        120.0,
-        derive.default_battery_kwh(),
-        1.0,
-        key="battery_kwh",
-        help="Used to turn SoC changes into kWh. Estimate.",
-    )  # per session: not a shared module global
+    st.header("Account")
     if st.button("Reload data"):
         st.cache_data.clear()
     role_label = "Admin" if auth.can_edit(DB_PATH) else "Viewer"
@@ -272,12 +266,12 @@ sessions = derive.price_sessions(
 )
 
 IS_ADMIN = auth.can_edit(DB_PATH)
-REPORT_ON = config.load()["report"]["enabled"]  # [report] enabled = false hides the Report tab
+REPORT_ON = CFG["report"]["enabled"]  # [report] enabled = false hides the Report tab
 names = ["Now", "Report", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data"]
 if not REPORT_ON:
     names.remove("Report")
 if IS_ADMIN:
-    names.append("Users")
+    names.extend(["Users", "Settings"])
 tabs = dict(zip(names, st.tabs(names)))
 tab_now, tab_trips, tab_charge, tab_batt, tab_ins, tab_path, tab_air, tab_data = (
     tabs[n] for n in ("Now", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data")
@@ -1079,3 +1073,27 @@ if IS_ADMIN:
                         st.rerun()
         if not db_users:
             st.caption("No invited users yet.")
+
+# ---- settings ------------------------------------------------------------
+if IS_ADMIN:
+    with tabs["Settings"]:
+        with closing(connect(DB_PATH)) as sdb:
+            ui_overrides = settings.load_overrides(sdb)
+            db_vins = [r[0] for r in sdb.execute("SELECT DISTINCT vin FROM snapshots ORDER BY vin").fetchall()]
+            saved_place_labels = path.load_labels(sdb)
+        coord_presets = []
+        if not location.empty and "coordinate.latitude" in location and "coordinate.longitude" in location:
+            valid_pos = location.dropna(subset=["coordinate.latitude", "coordinate.longitude"])
+            if not valid_pos.empty:
+                last_pos = valid_pos.iloc[-1]
+                coord_presets.append(
+                    (
+                        "Car's last position",
+                        float(last_pos["coordinate.latitude"]),
+                        float(last_pos["coordinate.longitude"]),
+                    )
+                )
+        _, known_places, _ = path.label_positions(location, CFG, saved_place_labels)
+        for place_name, (plat, plon) in sorted(known_places.items()):
+            coord_presets.append((place_name, float(plat), float(plon)))
+        settings_ui.render(DB_PATH, CFG, config.load_base(), ui_overrides, vins=db_vins, coord_presets=coord_presets)
