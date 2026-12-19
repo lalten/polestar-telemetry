@@ -22,6 +22,8 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.15"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - run: uv sync --frozen
       - run: uvx ruff check --select E9,F polestar app.py tests demo smoke.py
       - run: uv run pytest -q
@@ -38,8 +40,10 @@ jobs:
           load: true
           push: false
           tags: polestar-telemetry:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: |
+            type=gha,scope=image
+            type=gha,scope=publish
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=image,mode=min,ignore-error=true' || '' }}
       - name: The dashboard starts and reports healthy
         run: |
           docker run -d --name app -p 8501:8501 polestar-telemetry:ci
@@ -85,5 +89,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: |
+            type=gha,scope=publish
+            type=gha,scope=image
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=publish,mode=min,ignore-error=true' || '' }}

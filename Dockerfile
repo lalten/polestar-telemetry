@@ -1,19 +1,22 @@
 FROM docker.io/library/python:3.15-slim
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 
+RUN useradd -r -u 10001 app && mkdir /data && chown app /data
+
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PATH="/app/.venv/bin:$PATH" \
     DB_PATH=/data/telemetry.db PYTHONUNBUFFERED=1
 
+ARG TARGETARCH
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN --mount=type=cache,target=/root/.cache/uv,id=uv-${TARGETARCH},sharing=locked \
+    uv sync --frozen --no-dev --no-install-project
 
-COPY polestar ./polestar
-COPY app.py ./
 COPY .streamlit ./.streamlit
 COPY static ./static
+COPY polestar ./polestar
+COPY app.py ./
 
-RUN useradd -r -u 10001 app && mkdir /data && chown app /data
 USER app
 VOLUME /data
 EXPOSE 8501
