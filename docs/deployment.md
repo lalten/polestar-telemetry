@@ -37,7 +37,9 @@ Use the UID/GID of the host user that owns that directory. All stack variables c
 
 ## Optional `config.toml`
 
-`config.toml` is optional and lives inside the shared data volume at `/data/config.toml` (defaults apply if missing). If you use a host bind mount (`DATA_DIR=...`), place [`config.example.toml`](../config.example.toml) at `$DATA_DIR/config.toml`. With a named volume, you can copy it in via:
+All scalar settings (`TZ` / `POLESTAR_TIMEZONE`, `POLL_INTERVAL`, `REPORT_ENABLED`, `STALE_HOURS`, `DEFAULT_PRICE_PER_KWH`, etc.) can be set as environment variables—see [Configuration](configuration.md#configtoml). You only need a `config.toml` file if you define `[[location]]` or `[[location.tariff]]` tables.
+
+When used, `config.toml` lives inside the shared data volume at `/data/config.toml` (defaults apply if missing). If you use a host bind mount (`DATA_DIR=...`), place [`config.example.toml`](../config.example.toml) at `$DATA_DIR/config.toml`. With a named volume, you can copy it in via:
 
 ```sh
 docker compose cp config.example.toml collector:/data/config.toml

@@ -21,7 +21,23 @@ Optional environment variables: `DB_PATH` (default `data/telemetry.db`, `/data/t
 
 ## `config.toml`
 
-Personal and gitignored; copy [`config.example.toml`](../config.example.toml). It is re-read on every poll, so edits apply without a restart.
+Personal and gitignored; copy [`config.example.toml`](../config.example.toml). It is re-read on every poll, so edits apply without a restart. Every scalar setting also has an environment variable override (empty strings fall back to `config.toml` and defaults), so `config.toml` is only required when defining `[[location]]` or `[[location.tariff]]` tables:
+
+| `config.toml` key | Environment variable | Default |
+|---|---|---|
+| `vin` | `POLESTAR_VIN` | *(first VIN in DB)* |
+| `timezone` | `POLESTAR_TIMEZONE` (or ambient `TZ` if not set in `config.toml`) | `Europe/Paris` |
+| `[poll] interval` | `POLL_INTERVAL` | `300` |
+| `[poll] interval_active` | `POLL_INTERVAL_ACTIVE` | `60` |
+| `[report] enabled` | `REPORT_ENABLED` (`true`/`false`/`1`/`0`) | `true` |
+| `[report] model` | `REPORT_MODEL` | `sonnet` |
+| `[pricing] default_price_per_kwh` | `DEFAULT_PRICE_PER_KWH` | *(unset)* |
+| `[co2] g_per_kwh` | `CO2_G_PER_KWH` | *(unset)* |
+| `[service] warn_days` | `SERVICE_WARN_DAYS` | `30` |
+| `[service] warn_km` | `SERVICE_WARN_KM` | `1500` |
+| `[alerts] stale_hours` | `STALE_HOURS` | `6` |
+| `[air] good` | `AIR_GOOD` | `5` |
+| `[air] moderate` | `AIR_MODERATE` | `15` |
 
 - **Polling:** `[poll] interval` and `interval_active` are the seconds between polls when idle and while charging or driving (defaults 300 and 60). The collector flags `--interval` and `--interval-active` take precedence.
 - **Locations and prices:** one `[[location]]` per place with `name`, `lat`, `lon`, `radius_m` and `price_per_kwh`. A charge session is priced by the position the car last reported before it started.
