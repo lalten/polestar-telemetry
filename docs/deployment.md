@@ -49,24 +49,21 @@ Edits apply on the next poll (and on dashboard reload) without restarting the co
 
 The dashboard listens on `127.0.0.1:8501` by default. Decide who can see your drives and charging places before changing `BIND_ADDR`.
 
-- **Add a login (optional):** `DASHBOARD_PASSWORD` puts one shared password in front of the whole dashboard. Unset means no login page.
-  - **Hash the password** (recommended; Argon2 includes a random salt and the prompt does not echo):
-    ```sh
-    docker compose exec -it app python -m polestar.admin
-    ```
-  - **Put it in `.env`**, in single quotes because the hash contains `$`:
-    ```sh
-    DASHBOARD_PASSWORD='$argon2id$v=19$m=65536,t=3,p=4$...'
-    ```
-  - **Restart and sign in with the original password** (not the hash):
-    ```sh
-    docker compose restart app
-    ```
-  - A plain-text value also works: anything not starting with `$argon2` is compared as is. `openssl rand -base64 18` makes a good one.
-- **Admin password:** `ADMIN_PASSWORD` guards manual charge costs, place labels on the Path tab, and generating reports from the Report tab. It takes the same plain or Argon2 value.
-- **`.env` hygiene:** keep it at mode 600 and keep one line per variable.
-- **Behaviour:** nothing is read or drawn before sign-in. A session lasts 12 hours (admin: 15 minutes), and five wrong guesses lock every session for a minute.
-- **Limits:** no user accounts or per-IP lockout; the hash protects `.env`, not plain HTTP traffic. Keep it on localhost, a VPN (Tailscale), or behind a TLS reverse proxy (Caddy, nginx). `/_stcore/health` and static files answer without a login.
+- **Single sign-on (OIDC, required):** Uses Streamlit's built-in `st.login` / `st.logout` / `st.user` with any OpenID Connect provider. Without an `[auth]` section in `secrets.toml`, the dashboard refuses access (`/_stcore/health` stays available for Docker healthchecks).
+- **Configure the provider:** Create `/data/secrets.toml` (shared volume, or `.streamlit/secrets.toml` when running from source) with mode `600`:
+  ```toml
+  [auth]
+  redirect_uri = "https://<your-dashboard-host>/oauth2callback"
+  cookie_secret = "<run: openssl rand -base64 32>"
+  client_id = "<Application / Client ID>"
+  client_secret = "<Application / Client secret>"
+  server_metadata_url = "https://<your-idp>/.well-known/openid-configuration"
+  ```
+  Most providers require HTTPS on `redirect_uri` (terminate TLS with Caddy, nginx, Tailscale Serve, or Cloudflare Tunnel in front of `127.0.0.1:8501`).
+- **Bootstrap admin:** Set `ADMIN_EMAILS=you@example.com` in `.env` (comma-separated for multiple) or `[auth] admins = ["you@example.com"]` in `config.toml`. Bootstrap admins can always sign in and edit, and cannot be removed or demoted from the UI.
+- **Invite users:** Signed-in admins get a **Users** tab to add emails to the SQLite allowlist (as viewer or admin), toggle roles, or remove users. Share the dashboard URL with them; no invite emails are sent.
+- **Secrets hygiene:** Keep `secrets.toml` and `.env` at mode `600` (both are excluded from git and Docker builds). `/_stcore/health` and static files answer without a login.
+- **Limits:** `st.login` keeps a signed identity cookie for 30 days; removing a user in the **Users** tab revokes access immediately (the `Now` tab re-checks every 60 seconds). Always serve over HTTPS or a private network such as Tailscale.
 
 ## Stale-data alert and health checks
 
@@ -102,7 +99,7 @@ docker compose pull && docker compose up -d
 
 Weekly, monthly, quarterly and yearly reports are written by calling an LLM provider API over HTTPS with an API key from `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `MISTRAL_API_KEY` or `XAI_API_KEY`, plus optional `REPORT_PROVIDER`, `REPORT_MODEL` and `REPORT_BASE_URL` or `[report]` in `/data/config.toml`), one per calendar period once it ends.
 
-Scheduling is built directly into the `collector` container—no host cron needed. The schedule is stored in SQLite (`report_schedule`, defaulting to daily at `08:15` in `[report] timezone` whenever an LLM API key is configured) and generates any due periods. Configure or disable it in **the dashboard's Report tab** under "Generate report" (unlocked with `ADMIN_PASSWORD`); changes apply on the next collector poll without restarting containers.
+Scheduling is built directly into the `collector` container—no host cron needed. The schedule is stored in SQLite (`report_schedule`, defaulting to daily at `08:15` in `[report] timezone` whenever an LLM API key is configured) and generates any due periods. Configure or disable it in **the dashboard's Report tab** under "Generate report" (requires OIDC admin access); changes apply on the next collector poll without restarting containers.
 
 For an immediate manual run inside the container:
 
@@ -112,7 +109,7 @@ docker compose exec collector python -m polestar.report --generate --period 2026
 
 Only aggregated figures are sent, never the VIN or coordinates.
 
-**On a deployed stack, trigger reports from the Report tab (under "Generate report", unlocked with `ADMIN_PASSWORD`) or via `docker compose exec collector python -m polestar.report`.** `docker-compose.yml` passes the report API key and `REPORT_*` settings to both `collector` and `app` (`app` still never receives your Polestar API credentials). `mise run report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
+**On a deployed stack, trigger reports from the Report tab (under "Generate report", requires OIDC admin access) or via `docker compose exec collector python -m polestar.report`.** `docker-compose.yml` passes the report API key and `REPORT_*` settings to both `collector` and `app` (`app` still never receives your Polestar API credentials). `mise run report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
 
 If a run fails (for example, a missing or revoked API key), the Report tab keeps the previous report and shows a warning with the failed step. The same warning goes to stderr and, if `NOTIFY_URL` is set, to your phone—never database data.
 
@@ -125,5 +122,4 @@ If a run fails (for example, a missing or revoked API key), the Report tab keeps
 - **A report was "stored" but the Report tab doesn't show it:** it probably went into a local DB via `mise run report`. Regenerate it from the Report tab or run `docker compose exec collector python -m polestar.report --generate --force --period <period-id>`.
 - **Times one hour off:** set `timezone` in `/data/config.toml` (default `Europe/Paris`).
 - **Empty dashboard on a new install:** wait for the first poll (up to 5 minutes).
-- **"Too many wrong attempts" on login:** five wrong passwords lock every session for a minute; wait and retry.
 - **Report tab shows a failure warning:** check `docker compose logs collector` and retry from the Report tab; the usual cause is a missing, revoked or rate-limited API key.

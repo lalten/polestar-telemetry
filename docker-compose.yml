@@ -47,8 +47,7 @@ services:
       <<: *report-env
       BATTERY_KWH: ${BATTERY_KWH:-78}
       POLESTAR_VIN: ${POLESTAR_VIN:-}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}          # unset = editing off
-      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}  # unset = no login page
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}  # bootstrap OIDC admin email(s), comma-separated
     volumes:
       - ${DATA_DIR:-telemetry}:/data
     # Bind to localhost by default; set BIND_ADDR=0.0.0.0 (or a private IP) when behind a reverse proxy or VPN.

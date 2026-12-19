@@ -8,7 +8,7 @@ import streamlit.testing.v1.local_script_runner as lsr
 from streamlit.testing.v1 import AppTest
 
 from tests import synthetic_db
-from polestar import admin, collect, costs, derive, path, report
+from polestar import auth, collect, costs, derive, path, report
 
 
 @pytest.fixture(scope="module")
@@ -25,15 +25,17 @@ def demo_db(tmp_path_factory):
 def app(demo_db, monkeypatch):
     monkeypatch.setattr(collect, "DB_PATH", demo_db)
     monkeypatch.setenv("CONFIG_PATH", str(Path(__file__).parent / "synthetic_config.toml"))
-    monkeypatch.setenv("ADMIN_PASSWORD", "s3cret")
+    monkeypatch.setenv("ADMIN_EMAILS", "owner@example.com")
+    monkeypatch.setattr(auth, "configured", lambda: True)
     monkeypatch.setattr(report, "load_dotenv", lambda: None)
     for var in (
         "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
         "MISTRAL_API_KEY", "XAI_API_KEY", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL",
     ):
         monkeypatch.delenv(var, raising=False)
-    admin._fails.clear()
-    return AppTest.from_file(str(Path(__file__).parent.parent / "app.py"), default_timeout=120)
+    at = AppTest.from_file(str(Path(__file__).parent.parent / "app.py"), default_timeout=120)
+    at.user = {"is_logged_in": True, "email": "owner@example.com", "email_verified": True}
+    return at
 
 
 def test_dashboard_renders_without_exceptions(app):
@@ -48,7 +50,7 @@ def test_report_tab_is_hidden_when_the_integration_is_disabled(app, tmp_path, mo
     monkeypatch.setenv("CONFIG_PATH", str(cfg))
     at = app.run()
     assert not at.exception
-    assert [t.label for t in at.tabs] == ["Now", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data"]
+    assert [t.label for t in at.tabs] == ["Now", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data", "Users"]
 
 
 def test_battery_capacity_is_per_session_not_a_module_global(app):
@@ -59,33 +61,18 @@ def test_battery_capacity_is_per_session_not_a_module_global(app):
     assert derive.BATTERY_KWH == default
 
 
-def unlock(at, password="s3cret"):
-    next(t for t in at.text_input if t.label == "Admin password").set_value(password)
-    next(b for b in at.button if b.label == "Unlock").click()
-    return at.run()
-
-
-def test_cost_editing_needs_the_admin_password(app, demo_db):
-    at = app.run()
-    assert not [n for n in at.number_input if n.label == "Total paid (€)"]     # locked: no amount field, no Save
-    assert not [b for b in at.button if b.label == "Save"]
-    at = unlock(at, "wrong")
-    assert any("Wrong password." in e.value for e in at.error)
-    assert not [b for b in at.button if b.label == "Save"]
-    with collect.connect(demo_db) as db:
-        assert costs.load(db) == {}
-
-
-def test_editing_is_off_without_a_configured_password(app, monkeypatch):
-    monkeypatch.delenv("ADMIN_PASSWORD")
+def test_unconfigured_oidc_blocks_dashboard(app, monkeypatch):
+    monkeypatch.setattr(auth, "configured", lambda: False)
+    st.cache_data.clear()
+    monkeypatch.setattr(derive, "load", lambda *_: pytest.fail("telemetry read without auth config"))
     at = app.run()
     assert not at.exception
-    assert any("Editing is off" in c.value for c in at.caption)
-    assert not [b for b in at.button if b.label in ("Save", "Unlock")]
+    assert len(at.tabs) == 0 and not at.metric and not at.segmented_control
+    assert any("Authentication is not configured" in e.value for e in at.error)
 
 
-def test_cost_can_be_set_and_reset_once_unlocked(app, demo_db):
-    at = unlock(app.run())
+def test_cost_can_be_set_and_reset_as_admin(app, demo_db):
+    at = app.run()
     assert not at.exception
     amount = next(n for n in at.number_input if n.label == "Total paid (€)")
     amount.set_value(12.34).run()
@@ -99,14 +86,10 @@ def test_cost_can_be_set_and_reset_once_unlocked(app, demo_db):
     assert not at.exception
     with collect.connect(demo_db) as db:
         assert costs.load(db) == {}
-    next(b for b in at.button if b.label == "Lock").click().run()
-    assert [b for b in at.button if b.label == "Unlock"] and not [b for b in at.button if b.label == "Save"]
 
 
-def test_location_can_be_set_and_reset_once_unlocked(app, demo_db):
+def test_location_can_be_set_and_reset_as_admin(app, demo_db):
     at = app.run()
-    assert not [s for s in at.selectbox if s.label == "Location"]            # locked: no location picker
-    at = unlock(at)
     pick = next(s for s in at.selectbox if s.label == "Location")
     pick.set_value("Other place…").run()
     next(t for t in at.text_input if t.label == "Name").set_value("Roadside charger").run()
@@ -171,47 +154,122 @@ def test_period_can_be_the_last_day(app):
     assert not at.exception
 
 
-def test_login_page_gates_the_dashboard_when_a_password_is_set(app, monkeypatch):
-    monkeypatch.setenv("DASHBOARD_PASSWORD", "view")
+def test_oidc_login_gate_blocks_logged_out_unverified_and_unauthorized(app, monkeypatch):
+    monkeypatch.setattr(auth, "configured", lambda: True)
+    monkeypatch.setenv("ADMIN_EMAILS", "owner@example.com")
+
+    # Logged out
+    app.user = {"is_logged_in": False}
     at = app.run()
     assert not at.exception
-    assert len(at.tabs) == 0 and not at.metric and not at.segmented_control     # nothing of the dashboard
-    at.text_input[0].input("wrong")
-    at.button[0].click().run()
-    assert any("Wrong password" in e.value for e in at.error) and len(at.tabs) == 0
-    at.text_input[0].input("view")
-    at.button[0].click().run()
-    assert not at.exception and len(at.tabs) >= 7
-    sign_out = next(b for b in at.sidebar.button if b.label == "Sign out")
-    sign_out.click().run()
-    assert len(at.tabs) == 0
+    assert len(at.tabs) == 0 and not at.metric and not at.segmented_control
+    assert [b.label for b in at.button] == ["Sign in"]
 
-
-def test_no_login_page_without_a_dashboard_password(app, monkeypatch):
-    monkeypatch.delenv("DASHBOARD_PASSWORD", raising=False)
+    # Logged in without email
+    app.user = {"is_logged_in": True, "sub": "abc"}
     at = app.run()
-    assert len(at.tabs) >= 7 and not [b for b in at.sidebar.button if b.label == "Sign out"]
+    assert not at.exception and len(at.tabs) == 0
+    assert any("verified email" in e.value for e in at.error)
+    assert [b.label for b in at.button] == ["Sign out"]
 
-
-def test_now_fragment_gates_expired_viewer_session(app, monkeypatch):
-    monkeypatch.setenv("DASHBOARD_PASSWORD", "view")
-    app.session_state["viewer_until"] = time.time() + 60
+    # Logged in with email_verified=False
+    app.user = {"is_logged_in": True, "email": "owner@example.com", "email_verified": False}
     at = app.run()
-    assert not at.exception and len(at.tabs) >= 7
-    frag_id = next(iter(at._fragment_storage._fragments))
-    at.session_state["viewer_until"] = time.time() - 10
-    st.cache_data.clear()
-    monkeypatch.setattr(derive, "load", lambda *_: pytest.fail("telemetry read while locked"))
-    orig = lsr.RerunData
-    monkeypatch.setattr(lsr, "RerunData", lambda *a, **kw: orig(*a, **kw, fragment_id_queue=[frag_id], is_fragment_scoped_rerun=True))
-    at.run()
-    assert not at.exception and len(at.tabs) == 0 and not at.metric and [t.label for t in at.text_input] == ["Password"]
+    assert not at.exception and len(at.tabs) == 0
+    assert any("verified email" in e.value for e in at.error)
+    assert [b.label for b in at.button] == ["Sign out"]
 
-
-def test_place_labels_need_the_admin_password_then_can_be_set_and_removed(app, demo_db):
+    # Logged in with unauthorized email
+    app.user = {"is_logged_in": True, "email": "stranger@example.com", "email_verified": True}
     at = app.run()
-    assert not [b for b in at.button if b.label == "Save label"]                  # locked
-    at = unlock(at)
+    assert not at.exception and len(at.tabs) == 0
+    assert any("not authorized" in e.value for e in at.error)
+    assert [b.label for b in at.button] == ["Sign out"]
+
+
+def test_invited_viewer_can_read_but_not_edit(app, demo_db, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    with collect.connect(demo_db) as db:
+        auth.upsert_user(db, "viewer@example.com", is_admin=False, cfg={"auth": {"admins": ["owner@example.com"]}})
+    try:
+        app.user = {"is_logged_in": True, "email": "viewer@example.com", "email_verified": True}
+        at = app.run()
+        assert not at.exception
+        assert [t.label for t in at.tabs] == ["Now", "Report", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data"]
+        assert any("Viewer" in c.value for c in at.sidebar.caption)
+        assert [b for b in at.sidebar.button if b.label == "Sign out"]
+        assert any("Admin access is required" in c.value for c in at.caption)
+        assert not [b for b in at.button if b.label in ("Save", "Save label", "Generate report", "Run due reports", "Save schedule", "Add user")]
+    finally:
+        with collect.connect(demo_db) as db:
+            db.execute("DELETE FROM users")
+            db.commit()
+
+
+def test_now_fragment_gates_revoked_viewer(app, demo_db, monkeypatch):
+    with collect.connect(demo_db) as db:
+        auth.upsert_user(db, "viewer@example.com", is_admin=False, cfg={"auth": {"admins": ["owner@example.com"]}})
+    try:
+        app.user = {"is_logged_in": True, "email": "viewer@example.com", "email_verified": True}
+        at = app.run()
+        assert not at.exception and len(at.tabs) >= 7
+        frag_id = next(iter(at._fragment_storage._fragments))
+        with collect.connect(demo_db) as db:
+            auth.remove_user(db, "viewer@example.com", cfg={"auth": {"admins": ["owner@example.com"]}})
+        st.cache_data.clear()
+        monkeypatch.setattr(derive, "load", lambda *_: pytest.fail("telemetry read after access revoked"))
+        orig = lsr.RerunData
+        monkeypatch.setattr(lsr, "RerunData", lambda *a, **kw: orig(*a, **kw, fragment_id_queue=[frag_id], is_fragment_scoped_rerun=True))
+        at.run()
+        assert not at.exception and len(at.tabs) == 0 and not at.metric
+        assert any("not authorized" in e.value for e in at.error)
+    finally:
+        with collect.connect(demo_db) as db:
+            db.execute("DELETE FROM users")
+            db.commit()
+
+
+def test_users_tab_invite_promote_demote_and_remove(app, demo_db):
+    try:
+        at = app.run()
+        assert not at.exception
+        assert [t.label for t in at.tabs][-1] == "Users"
+        assert any("owner@example.com · you" in m.value for m in at.markdown)
+        assert not [b for b in at.button if b.label == "Remove"]
+
+        # Invite viewer
+        next(t for t in at.text_input if t.label == "Email").set_value("Driver@Example.com")
+        next(b for b in at.button if b.label == "Add user").click().run()
+        assert not at.exception
+        assert any("Added driver@example.com." in s.value for s in at.success)
+        with collect.connect(demo_db) as db:
+            assert auth.get_user(db, "driver@example.com")["is_admin"] is False
+
+        # Promote to admin
+        next(b for b in at.button if b.key == "user_role_driver@example.com").click().run()
+        assert not at.exception
+        with collect.connect(demo_db) as db:
+            assert auth.get_user(db, "driver@example.com")["is_admin"] is True
+
+        # Demote back to viewer
+        next(b for b in at.button if b.key == "user_role_driver@example.com").click().run()
+        assert not at.exception
+        with collect.connect(demo_db) as db:
+            assert auth.get_user(db, "driver@example.com")["is_admin"] is False
+
+        # Remove user
+        next(b for b in at.button if b.key == "user_rm_driver@example.com").click().run()
+        assert not at.exception
+        with collect.connect(demo_db) as db:
+            assert auth.get_user(db, "driver@example.com") is None
+    finally:
+        with collect.connect(demo_db) as db:
+            db.execute("DELETE FROM users")
+            db.commit()
+
+
+def test_place_labels_can_be_set_and_removed(app, demo_db):
+    at = app.run()
     assert not at.exception
     pick = at.selectbox(key="path_label_pick")
     auto = pick.options[0]
@@ -250,7 +308,7 @@ def test_negative_tariff_cost_clamps_manual_input_to_zero(app, tmp_path, monkeyp
     cfg = tmp_path / "neg.toml"
     cfg.write_text('timezone = "Europe/Stockholm"\n[pricing]\ndefault_price_per_kwh = -0.10\n')
     monkeypatch.setenv("CONFIG_PATH", str(cfg))
-    at = unlock(app.run())
+    at = app.run()
     assert not at.exception
     assert any("€-" in c.value for c in at.caption)
     assert next(n for n in at.number_input if n.label == "Total paid (€)").value == 0.0
@@ -281,21 +339,8 @@ def _clear_reports(demo_db):
         db.commit()
 
 
-def test_report_trigger_is_gated_by_admin_password(app, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
-    at = app.run()
-    assert not at.exception
-    assert not [b for b in at.button if b.label in ("Generate report", "Regenerate report", "Run due reports")]
-
-    monkeypatch.delenv("ADMIN_PASSWORD")
-    at = app.run()
-    assert not at.exception
-    assert any("Report generation from the dashboard is off" in c.value for c in at.caption)
-    assert not [b for b in at.button if b.label in ("Generate report", "Regenerate report", "Run due reports", "Unlock")]
-
-
 def test_report_trigger_without_api_key_shows_hint(app):
-    at = unlock(app.run())
+    at = app.run()
     assert not at.exception
     assert any("no report API key found" in c.value for c in at.caption)
     assert not [b for b in at.button if b.label in ("Generate report", "Regenerate report", "Run due reports")]
@@ -311,7 +356,7 @@ def test_report_trigger_generates_and_switches_to_regenerate(app, demo_db, monke
 
     monkeypatch.setattr(report, "call_llm", fake_llm)
     try:
-        at = unlock(app.run())
+        at = app.run()
         assert not at.exception
         next(b for b in at.button if b.label == "Generate report").click().run()
         assert not at.exception
@@ -334,7 +379,7 @@ def test_report_trigger_failures_record_or_preserve(app, demo_db, monkeypatch):
 
     monkeypatch.setattr(report, "call_llm", boom)
     try:
-        at = unlock(app.run())
+        at = app.run()
         next(b for b in at.button if b.label == "Generate report").click().run()
         assert not at.exception
         assert any("could not be written" in w.value and "HTTP 500" in w.value for w in at.warning)
@@ -364,7 +409,7 @@ def test_report_trigger_all_view_runs_due_reports(app, demo_db, monkeypatch):
 
     monkeypatch.setattr(report, "call_llm", fake_llm)
     try:
-        at = unlock(app.run())
+        at = app.run()
         at.segmented_control(key="period").set_value(0).run()
         assert not at.exception
         btn = next(b for b in at.button if b.label == "Run due reports")
@@ -376,12 +421,10 @@ def test_report_trigger_all_view_runs_due_reports(app, demo_db, monkeypatch):
         _clear_reports(demo_db)
 
 
-def test_report_schedule_can_be_updated_once_unlocked(app, demo_db):
+def test_report_schedule_can_be_updated_as_admin(app, demo_db):
     import datetime as dt
     try:
         at = app.run()
-        assert not [b for b in at.button if b.label == "Save schedule"]
-        at = unlock(at)
         assert not at.exception
         at.toggle(key="report_sched_enabled").set_value(False).run()
         next(b for b in at.button if b.label == "Save schedule").click().run()

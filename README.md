@@ -37,7 +37,7 @@ flowchart LR
     api --> collector --> db --> derive --> app --> you
     collector -. "online backup" .-> backups
     collector -- "aggregates only,<br/>HTTPS API key" --> llm
-    app -- "manual trigger<br/>(ADMIN_PASSWORD)" --> llm
+    app -- "manual trigger<br/>(OIDC admin)" --> llm
     collector -- "Report tab" --> db
 
     classDef accent fill:#ED760E,stroke:#ED760E,color:#000

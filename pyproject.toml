@@ -7,10 +7,9 @@ requires-python = ">=3.11"
 dependencies = [
     "httpx",
  "python-dotenv",
- "streamlit",
+ "streamlit[auth]",
  "pandas",
  "plotly",
- "argon2-cffi>=25.1.0",
 ]
 
 [dependency-groups]
@@ -22,3 +21,10 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 addopts = ["-n", "auto", "--dist", "worksteal"]
+
+[tool.uv]
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_python_implementation == 'CPython'",
+]

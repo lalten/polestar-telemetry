@@ -117,3 +117,17 @@ def test_report_enabled_bool_parsing_and_validation(tmp_path, monkeypatch):
     monkeypatch.setenv("REPORT_ENABLED", "maybe")
     with pytest.raises(ValueError, match="REPORT_ENABLED"):
         config.load(tmp_path / "missing.toml")
+
+
+def test_auth_admins_parsing_and_env_override(tmp_path, monkeypatch):
+    p = tmp_path / "c.toml"
+    p.write_text('[auth]\nadmins = [" Alice@Example.com ", "bob@example.com", "alice@example.com", ""]\n')
+    monkeypatch.delenv("ADMIN_EMAILS", raising=False)
+    assert config.load(p)["auth"]["admins"] == ["alice@example.com", "bob@example.com"]
+
+    monkeypatch.setenv("ADMIN_EMAILS", "  ")
+    assert config.load(p)["auth"]["admins"] == ["alice@example.com", "bob@example.com"]
+
+    monkeypatch.setenv("ADMIN_EMAILS", "Root@Example.com, ops@example.com, root@example.com, ")
+    assert config.load(p)["auth"]["admins"] == ["root@example.com", "ops@example.com"]
+    assert config.load(tmp_path / "missing.toml")["auth"]["admins"] == ["root@example.com", "ops@example.com"]

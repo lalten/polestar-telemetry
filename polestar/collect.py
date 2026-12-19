@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS poll_status (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     last_ok REAL NOT NULL           -- epoch seconds of the last poll that fetched data from the API
 );
+
+CREATE TABLE IF NOT EXISTS users (
+    email TEXT PRIMARY KEY,         -- lowercased email allowed to sign in via OIDC
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    added_at TEXT NOT NULL
+);
 """
 
 

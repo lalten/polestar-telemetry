@@ -52,6 +52,26 @@ def _env_bool(name, default):
     raise ValueError(f"invalid boolean for {name}: {v!r}")
 
 
+def _normalize_emails(values):
+    if isinstance(values, str):
+        values = values.split(",")
+    out = []
+    seen = set()
+    for raw in values or ():
+        email = str(raw).strip().lower()
+        if email and email not in seen:
+            seen.add(email)
+            out.append(email)
+    return out
+
+
+def _env_emails(name, default):
+    v = _env_str(name)
+    if v is not None:
+        return _normalize_emails(v.split(","))
+    return _normalize_emails(default)
+
+
 def load(path=None):
     path = path or os.environ.get("CONFIG_PATH", DEFAULT_PATH)
     try:
@@ -87,6 +107,9 @@ def load(path=None):
         },
         "alerts": {
             "stale_hours": _env_num("STALE_HOURS", alerts["stale_hours"]),
+        },
+        "auth": {
+            "admins": _env_emails("ADMIN_EMAILS", raw.get("auth", {}).get("admins", [])),
         },
         "air": {
             "good": _env_num("AIR_GOOD", air["good"]),

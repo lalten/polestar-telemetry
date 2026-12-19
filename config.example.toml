@@ -15,6 +15,9 @@ warn_km = 1500     # ...or this many km
 [alerts]
 stale_hours = 6      # stale-data health check and alerts trigger after no API data for this long
 
+# [auth]
+# admins = ["you@example.com"]   # bootstrap OIDC admins (or set ADMIN_EMAILS); cannot be removed in the UI
+
 [co2]
 # g_per_kwh = 60    # grid carbon intensity; enables CO2 figures in the Insights tab
 
