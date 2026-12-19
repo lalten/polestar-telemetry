@@ -3,7 +3,7 @@
 Usage:
   python -m polestar.backup                    # writes telemetry-YYYYMMDD-HHMM.db.gz into BACKUP_DIR (or <db dir>/backups)
   python -m polestar.backup --dest DIR --keep 14
-  python -m polestar.backup --stdout           # stream gzipped backup to stdout (for host-side deploy/backup.sh)
+  python -m polestar.backup --stdout           # stream gzipped backup to stdout (for host-side copies via docker compose exec)
 """
 import argparse
 import gzip

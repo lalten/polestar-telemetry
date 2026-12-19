@@ -24,6 +24,7 @@ timezone = "Europe/Paris"       # weeks run Monday to Sunday in this timezone
 # provider = "anthropic"        # anthropic, openai, gemini, mistral, xai (omit to auto-detect from API key in .env)
 # model = "claude-sonnet-5-5"   # optional; defaults to the provider's default model
 # base_url = ""                 # optional; custom endpoint (e.g. OpenAI-compatible proxy or local server)
+# schedule = "08:15"            # daily local HH:MM for automatic reports in collector ("off" to disable)
 
 [pricing]
 # default_price_per_kwh = 0.25   # for charges away from any listed location; unset = cost unknown

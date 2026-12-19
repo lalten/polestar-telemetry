@@ -12,7 +12,7 @@ VIN = "TESTVIN0123456789"
 TZ = ZoneInfo("Europe/Paris")
 KEY_VARS = (
     "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "MISTRAL_API_KEY", "XAI_API_KEY",
-    "REPORT_ENABLED", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL",
+    "REPORT_ENABLED", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL", "REPORT_SCHEDULE",
 )
 
 
@@ -579,3 +579,98 @@ def test_run_due_runs_due_grades_ungraded_and_continues_on_failure(db, monkeypat
     assert report.get(db, "2026-W19")["score"] == 7
     assert report.get(db, "2026-W21")["score"] == 7
     assert report.latest_failure(db)["week"] == "2026-W20"
+
+
+def test_schedule_state_helpers_preserve_last_run_and_overrides(db):
+    from polestar import config
+    cfg = config.load()
+    assert report.effective_schedule(db, cfg) == {
+        "enabled": True, "time": "08:15", "override": False, "last_run_date": None,
+    }
+    report.record_schedule_run(db, dt.date(2026, 5, 20))
+    report.set_schedule(db, False, "09:30")
+    assert report.effective_schedule(db, cfg) == {
+        "enabled": False, "time": "09:30", "override": True, "last_run_date": "2026-05-20",
+    }
+    report.record_schedule_run(db, dt.date(2026, 5, 21))
+    assert report.effective_schedule(db, cfg) == {
+        "enabled": False, "time": "09:30", "override": True, "last_run_date": "2026-05-21",
+    }
+    report.clear_schedule(db)
+    assert report.effective_schedule(db, cfg) == {
+        "enabled": True, "time": "08:15", "override": False, "last_run_date": "2026-05-21",
+    }
+    with pytest.raises(ValueError, match="invalid report schedule"):
+        report.set_schedule(db, True, "off")
+
+
+def test_maybe_run_scheduled_gates_runs_once_daily_and_notifies(db, monkeypatch):
+    from polestar import config
+    notes = []
+
+    def notify(title, msg):
+        notes.append((title, msg))
+
+    # Disabled via [report] enabled = false
+    monkeypatch.setenv("REPORT_ENABLED", "false")
+    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
+    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 9, 0, tzinfo=TZ), notify=notify) is None
+    monkeypatch.delenv("REPORT_ENABLED")
+
+    # Disabled via schedule = off
+    monkeypatch.setenv("REPORT_SCHEDULE", "off")
+    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 9, 0, tzinfo=TZ), notify=notify) is None
+    monkeypatch.delenv("REPORT_SCHEDULE")
+
+    # Disabled via DB override
+    report.set_schedule(db, False, "08:15")
+    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 9, 0, tzinfo=TZ), notify=notify) is None
+    report.clear_schedule(db)
+
+    # Before scheduled time
+    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 8, 14, tzinfo=TZ), notify=notify) is None
+
+    # No API key: silent skip (does not notify or mark last_run_date)
+    monkeypatch.delenv("OPENAI_API_KEY")
+    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 8, 15, tzinfo=TZ), notify=notify) is None
+    assert notes == [] and report.effective_schedule(db, config.load())["last_run_date"] is None
+
+    # Misconfigured provider (two keys, no provider): notifies once and records last_run_date
+    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    out_err = report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 8, 15, tzinfo=TZ), notify=notify)
+    assert out_err and "multiple report API keys" in out_err["error"]
+    assert len(notes) == 1 and notes[0][0] == "Polestar report failed"
+    # Second check same day does not re-run
+    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 18, 0, tzinfo=TZ), notify=notify) is None
+    assert len(notes) == 1
+
+    # Next day with one key: generates due W20, grading fails (kept, NOT notified)
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    replies = iter([
+        httpx.Response(200, json={"choices": [{"message": {"content": "## Scheduled W20"}}]}),
+        httpx.Response(200, json={"choices": [{"message": {"content": "not json"}}]}),
+    ])
+    out = report.maybe_run_scheduled(
+        db, config.load(), now=dt.datetime(2026, 5, 21, 8, 15, tzinfo=TZ),
+        notify=notify, http=_mock_http(lambda req: next(replies)),
+    )
+    assert out["results"][0]["period"] == "2026-W20" and out["results"][0]["status"] == "generated"
+    assert report.get(db, "2026-W20")["markdown"] == "## Scheduled W20"
+    assert len(notes) == 1
+
+    # Generation failure on another day notifies without DB data
+    monkeypatch.setattr(report.time, "sleep", lambda _: None)
+    n = 300
+    n += 1; snap(db, n, "odometer", epoch(20, 7), odometerMeters=5_200_000)
+    n += 1; snap(db, n, "odometer", epoch(20, 7, 20), odometerMeters=5_210_000)
+    n += 1; snap(db, n, "availability", epoch(20, 7), usageMode="USAGE_MODE_DRIVING")
+    n += 1; snap(db, n, "availability", epoch(20, 7, 20), usageMode="USAGE_MODE_INACTIVE")
+    db.commit()
+    bad = _mock_http(lambda req: httpx.Response(500, json={"error": {"message": "server down"}}))
+    out_fail = report.maybe_run_scheduled(
+        db, config.load(), now=dt.datetime(2026, 5, 26, 9, 0, tzinfo=TZ),
+        notify=notify, http=bad,
+    )
+    assert out_fail["results"][0]["status"] == "failed"
+    assert len(notes) == 2 and "2026-W21" in notes[1][1] and VIN not in notes[1][1]

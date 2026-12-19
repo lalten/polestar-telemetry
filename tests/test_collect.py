@@ -295,3 +295,33 @@ def test_run_respects_retry_after_and_backs_off_across_cycles(db, tmp_path, monk
 
     assert sleeps[:4] == [900, 1200, 2400, 300]
     assert sleeps[4] == pytest.approx(950, abs=1.0)
+
+
+def test_run_checks_scheduled_reports_and_survives_errors(db, tmp_path, monkeypatch):
+    from polestar import report
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
+    monkeypatch.delenv("POLESTAR_VIN", raising=False)
+    monkeypatch.delenv("BACKUP_DIR", raising=False)
+    monkeypatch.delenv("HEARTBEAT_URL", raising=False)
+    monkeypatch.delenv("NOTIFY_URL", raising=False)
+
+    calls = []
+
+    def fake_sched(d, cfg, notify=None):
+        calls.append(cfg["report"]["schedule"])
+        if len(calls) == 1:
+            raise RuntimeError("transient scheduler failure")
+        return {"results": [{"period": "2026-W20", "status": "generated"}], "graded": [], "grade_errors": []}
+
+    monkeypatch.setattr(report, "maybe_run_scheduled", fake_sched)
+    sleeps = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) >= 2:
+            raise StopIteration
+
+    monkeypatch.setattr(collect.time, "sleep", fake_sleep)
+    with pytest.raises(StopIteration):
+        collect.run(FakeClient({}), db)
+    assert calls == ["08:15", "08:15"]

@@ -3,8 +3,9 @@ in `.env` (Anthropic, OpenAI, Google Gemini, Mistral or xAI, plus an optional `b
 keyed by its period id (2026-W47, 2026-11, 2026-Q4, 2026; see stats.py).
 
 Typical flows:
-  local:   python -m polestar.report --generate [--period ID]   (reads API key from .env / environment)
-  server:  deploy/report.sh invokes --generate and --grade inside the collector container for every id --due prints."""
+  local:     python -m polestar.report --generate [--period ID]   (reads API key from .env / environment)
+  scheduled: polestar.collect runs maybe_run_scheduled() daily at REPORT_SCHEDULE / [report] schedule (or web UI override)
+  manual:    admin-gated Report tab in the dashboard, or python -m polestar.report --generate --period ID."""
 import argparse
 import datetime as dt
 import json
@@ -387,6 +388,98 @@ def grade(db, pid, model=None, provider=None, base_url=None, http=None):
     score, reason = parse_grade(answer)
     store_grade(db, pid, score, reason)
     return score, reason
+
+
+def has_api_key():
+    """True if at least one LLM provider API key is set in the environment or `.env`."""
+    load_dotenv()
+    return any(_api_key(name) for name in PROVIDERS)
+
+
+def effective_schedule(db, cfg=None):
+    """Return {'enabled': bool, 'time': 'HH:MM', 'override': bool, 'last_run_date': str | None}."""
+    cfg = cfg if cfg is not None else config.load()
+    default_time = cfg["report"]["schedule"]
+    row = db.execute(
+        "SELECT enabled, run_time, last_run_date FROM report_schedule WHERE id = 1"
+    ).fetchone()
+    ov_enabled, ov_time, last_run = row if row else (None, None, None)
+    override = ov_enabled is not None or ov_time is not None
+    enabled = (default_time is not None) if ov_enabled is None else bool(ov_enabled)
+    time_str = ov_time or default_time or config.REPORT_DEFAULTS["schedule"]
+    return {"enabled": enabled, "time": time_str, "override": override, "last_run_date": last_run}
+
+
+def set_schedule(db, enabled, run_time):
+    """Store an admin schedule override while preserving `last_run_date`."""
+    parsed = config.parse_schedule(run_time)
+    if enabled and parsed is None:
+        raise ValueError(f"invalid report schedule: {run_time!r}; expected HH:MM")
+    ts = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    db.execute(
+        "INSERT INTO report_schedule (id, enabled, run_time, updated_at) VALUES (1, ?, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, run_time = excluded.run_time, "
+        "updated_at = excluded.updated_at",
+        (int(bool(enabled)), parsed, ts),
+    )
+    db.commit()
+
+
+def clear_schedule(db):
+    """Remove admin schedule overrides so config/env defaults apply again, preserving `last_run_date`."""
+    db.execute(
+        "UPDATE report_schedule SET enabled = NULL, run_time = NULL, updated_at = NULL WHERE id = 1"
+    )
+    db.commit()
+
+
+def record_schedule_run(db, local_date):
+    """Record the local calendar date of a scheduled check without touching overrides."""
+    db.execute(
+        "INSERT INTO report_schedule (id, last_run_date) VALUES (1, ?) "
+        "ON CONFLICT(id) DO UPDATE SET last_run_date = excluded.last_run_date",
+        (local_date.isoformat(),),
+    )
+    db.commit()
+
+
+def maybe_run_scheduled(db, cfg=None, now=None, notify=None, http=None):
+    """Run due reports at most once per local day at or after the scheduled time.
+
+    Silently skips when reports are disabled, scheduling is off, or no LLM API key is set.
+    Notifies (never with database data) on provider or generation errors; grading failures
+    keep the report and are logged without notifying."""
+    cfg = cfg if cfg is not None else config.load()
+    if not cfg["report"]["enabled"]:
+        return None
+    sched = effective_schedule(db, cfg)
+    if not sched["enabled"]:
+        return None
+    now = now or dt.datetime.now(ZoneInfo(cfg["report"]["timezone"]))
+    hh, mm = (int(x) for x in sched["time"].split(":"))
+    if (now.hour, now.minute) < (hh, mm):
+        return None
+    if sched["last_run_date"] == now.date().isoformat():
+        return None
+    if not has_api_key():
+        return None
+    record_schedule_run(db, now.date())
+    try:
+        resolve_provider(cfg=cfg)
+    except RuntimeError as e:
+        if notify:
+            notify("Polestar report failed", str(e))
+        return {"results": [], "graded": [], "grade_errors": [], "error": str(e)}
+    out = run_due(db, now=now, http=http)
+    for r in out["results"]:
+        if r["status"] == "failed" and notify:
+            notify("Polestar report failed", f"{r['period']}: {r['error']}")
+    for pid, err in out["grade_errors"]:
+        print(f"warning: could not grade {pid}: {err}", file=sys.stderr, flush=True)
+    for r in out["results"]:
+        if r["grade_error"]:
+            print(f"warning: could not grade {r['period']}: {r['grade_error']}", file=sys.stderr, flush=True)
+    return out
 
 
 def provider_status(cfg=None):
