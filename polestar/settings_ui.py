@@ -5,7 +5,7 @@ from zoneinfo import available_timezones
 
 import streamlit as st
 
-from . import auth, report, settings
+from . import auth, config, report, settings
 from .client import DOMAINS
 from .collect import connect
 
@@ -16,6 +16,22 @@ GENERAL_KEYS = ("timezone", "battery_kwh", "polestar.vin")
 POLL_KEYS = ("poll.interval", "poll.interval_active", "alerts.stale_hours", "backup.keep", "backup.interval_hours")
 THRESHOLD_KEYS = ("service.warn_days", "service.warn_km", "air.good", "air.moderate", "co2.g_per_kwh")
 REPORT_KEYS = ("report.enabled", "report.provider", "report.model", "report.base_url")
+POLESTAR_SECRET_FIELDS = (
+    ("polestar.app_id", "Client ID (app_id)", "app_id"),
+    ("polestar.secret", "Client secret", "secret"),
+    ("polestar.account_id", "Account ID (optional)", "account_id"),
+)
+LLM_SECRET_FIELDS = (
+    ("report.anthropic_api_key", "Anthropic API key", "anthropic_api_key"),
+    ("report.openai_api_key", "OpenAI API key", "openai_api_key"),
+    ("report.gemini_api_key", "Gemini API key", "gemini_api_key"),
+    ("report.mistral_api_key", "Mistral API key", "mistral_api_key"),
+    ("report.xai_api_key", "xAI API key", "xai_api_key"),
+)
+ALERT_SECRET_FIELDS = (
+    ("alerts.heartbeat_url", "Heartbeat URL (Healthchecks.io)", "heartbeat_url"),
+    ("alerts.notify_url", "Notify URL (ntfy-style)", "notify_url"),
+)
 
 
 def _notice(key="settings_notice"):
@@ -38,7 +54,7 @@ def _override_label(keys, overrides):
     return "Using environment / config.toml / built-in defaults."
 
 
-def _save(db_path, items, label):
+def _save(db_path, items, label, clear_widget_keys=()):
     if not auth.can_edit(db_path):
         st.error("Admin access is required to change settings.", icon=":material/lock:")
         return
@@ -48,6 +64,8 @@ def _save(db_path, items, label):
     except ValueError as e:
         st.error(str(e), icon=":material/error:")
         return
+    if clear_widget_keys:
+        st.session_state["settings_clear_secret_keys"] = list(clear_widget_keys)
     st.cache_data.clear()
     st.session_state["settings_notice"] = ("success", f"Saved {label}.")
     st.rerun()
@@ -344,6 +362,128 @@ def _render_reports(db_path, cfg, overrides):
             _reset(db_path, REPORT_KEYS, "report settings")
 
 
+def _secret_status(key, overrides, base_value):
+    if key in overrides:
+        return ":material/check_circle: Set in UI"
+    if base_value:
+        return ":material/settings: Set via env or config"
+    return ":material/radio_button_unchecked: Not set"
+
+
+def _render_secret_clear_buttons(db_path, fields, overrides):
+    present = [(key, label) for key, label, _ in fields if key in overrides]
+    if not present:
+        return
+    cols = st.columns(len(present))
+    for col, (key, label) in zip(cols, present):
+        if col.button(f"Clear {label}", key=f"clear_{key}", width="stretch"):
+            _reset(db_path, (key,), label)
+
+
+def _render_credentials(db_path, cfg, base_cfg, overrides):
+    for widget_key in st.session_state.pop("settings_clear_secret_keys", ()):
+        st.session_state[widget_key] = ""
+    st.subheader("Credentials & integrations")
+    st.caption(
+        "Secret inputs are write-only and never echoed back. Leave a field blank to keep its current value. "
+        "Secrets saved in the UI are stored in `telemetry.db` and included in automatic SQLite backups."
+    )
+
+    with st.form("settings_polestar_creds", border=True, clear_on_submit=True):
+        st.markdown("**Polestar Data Portal**")
+        updates = {}
+        for key, label, field in POLESTAR_SECRET_FIELDS:
+            status = _secret_status(key, overrides, base_cfg["polestar"][field])
+            val = st.text_input(
+                f"{label} — {status}",
+                value="",
+                type="password",
+                key=f"secret_{key}",
+                placeholder="Enter new value to update",
+            )
+            if val.strip():
+                updates[key] = val.strip()
+        endpoint_in = st.text_input(
+            "M2M token endpoint",
+            value=cfg["polestar"]["m2m_endpoint"],
+            key="set_polestar_m2m_endpoint",
+            help="Token URL of the Polestar Data Portal API (may end in /token).",
+        )
+        b1, b2 = st.columns(2)
+        if b1.form_submit_button("Save Polestar credentials", width="stretch"):
+            new_endpoint = endpoint_in.strip() or config.DEFAULT_M2M_ENDPOINT
+            if new_endpoint != cfg["polestar"]["m2m_endpoint"] or "polestar.m2m_endpoint" in overrides:
+                updates["polestar.m2m_endpoint"] = new_endpoint
+            if updates:
+                _save(
+                    db_path,
+                    updates,
+                    "Polestar credentials",
+                    clear_widget_keys=[f"secret_{k}" for k in updates if settings.is_secret(k)],
+                )
+            else:
+                st.info("No changes entered.", icon=":material/info:")
+        if b2.form_submit_button(
+            "Reset M2M endpoint",
+            width="stretch",
+            disabled="polestar.m2m_endpoint" not in overrides,
+        ):
+            _reset(db_path, ("polestar.m2m_endpoint",), "M2M endpoint")
+    _render_secret_clear_buttons(db_path, POLESTAR_SECRET_FIELDS, overrides)
+
+    with st.form("settings_llm_keys", border=True, clear_on_submit=True):
+        st.markdown("**Report LLM API keys**")
+        llm_updates = {}
+        for key, label, field in LLM_SECRET_FIELDS:
+            status = _secret_status(key, overrides, base_cfg["report"][field])
+            val = st.text_input(
+                f"{label} — {status}",
+                value="",
+                type="password",
+                key=f"secret_{key}",
+                placeholder="Enter new key to update",
+            )
+            if val.strip():
+                llm_updates[key] = val.strip()
+        if st.form_submit_button("Save LLM keys", width="stretch"):
+            if llm_updates:
+                _save(
+                    db_path,
+                    llm_updates,
+                    "LLM API keys",
+                    clear_widget_keys=[f"secret_{k}" for k in llm_updates],
+                )
+            else:
+                st.info("No changes entered.", icon=":material/info:")
+    _render_secret_clear_buttons(db_path, LLM_SECRET_FIELDS, overrides)
+
+    with st.form("settings_alert_urls", border=True, clear_on_submit=True):
+        st.markdown("**Alert URLs**")
+        alert_updates = {}
+        for key, label, field in ALERT_SECRET_FIELDS:
+            status = _secret_status(key, overrides, base_cfg["alerts"][field])
+            val = st.text_input(
+                f"{label} — {status}",
+                value="",
+                type="password",
+                key=f"secret_{key}",
+                placeholder="https://...",
+            )
+            if val.strip():
+                alert_updates[key] = val.strip()
+        if st.form_submit_button("Save alert URLs", width="stretch"):
+            if alert_updates:
+                _save(
+                    db_path,
+                    alert_updates,
+                    "alert URLs",
+                    clear_widget_keys=[f"secret_{k}" for k in alert_updates],
+                )
+            else:
+                st.info("No changes entered.", icon=":material/info:")
+    _render_secret_clear_buttons(db_path, ALERT_SECRET_FIELDS, overrides)
+
+
 def render(db_path, cfg, base_cfg, overrides, vins=()):
     """Render the admin-only Settings tab."""
     _notice()
@@ -355,3 +495,4 @@ def render(db_path, cfg, base_cfg, overrides, vins=()):
     _render_polling(db_path, cfg, base_cfg, overrides)
     _render_thresholds(db_path, cfg, overrides)
     _render_reports(db_path, cfg, overrides)
+    _render_credentials(db_path, cfg, base_cfg, overrides)
