@@ -12,6 +12,40 @@ ALERT_DEFAULTS = {"stale_hours": 6}
 AIR_DEFAULTS = {"good": 5, "moderate": 15}   # PM2.5 limits (assumed ug/m3), after the WHO 2021 annual and 24-hour guidelines
 
 
+def _env_str(name, default=None):
+    v = os.environ.get(name, "").strip()
+    return v or default
+
+
+def _env_int(name, default):
+    v = _env_str(name)
+    return int(v) if v is not None else int(default)
+
+
+def _env_float(name, default):
+    v = _env_str(name)
+    return float(v) if v is not None else default
+
+
+def _env_num(name, default):
+    v = _env_str(name)
+    if v is None:
+        return default
+    return float(v) if "." in v else int(v)
+
+
+def _env_bool(name, default):
+    v = _env_str(name)
+    if v is None:
+        return default
+    low = v.lower()
+    if low in ("1", "true", "yes", "on"):
+        return True
+    if low in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"invalid boolean for {name}: {v!r}")
+
+
 def load(path=None):
     path = path or os.environ.get("CONFIG_PATH", DEFAULT_PATH)
     try:
@@ -20,18 +54,37 @@ def load(path=None):
     except FileNotFoundError:
         raw = {}
     poll = {**DEFAULTS, **raw.get("poll", {})}
-    tz = raw.get("timezone") or raw.get("report", {}).get("timezone") or REPORT_DEFAULTS["timezone"]
+    report = {**REPORT_DEFAULTS, **raw.get("report", {})}
+    service = {**SERVICE_DEFAULTS, **raw.get("service", {})}
+    alerts = {**ALERT_DEFAULTS, **raw.get("alerts", {})}
+    air = {**AIR_DEFAULTS, **raw.get("air", {})}
+    ambient_tz = (_env_str("TZ") or "").lstrip(":") or None
+    tz = (_env_str("POLESTAR_TIMEZONE") or raw.get("timezone") or raw.get("report", {}).get("timezone")
+          or ambient_tz or REPORT_DEFAULTS["timezone"])
     return {
-        "vin": (os.environ.get("POLESTAR_VIN") or raw.get("vin") or "").strip() or None,
+        "vin": _env_str("POLESTAR_VIN") or (raw.get("vin") or "").strip() or None,
         "timezone": tz,
-        "interval": int(poll["interval"]),
-        "interval_active": int(poll["interval_active"]),
-        "report": {**REPORT_DEFAULTS, **raw.get("report", {}), "timezone": tz},
-        "co2_g_per_kwh": raw.get("co2", {}).get("g_per_kwh"),
-        "service": {**SERVICE_DEFAULTS, **raw.get("service", {})},
-        "alerts": {**ALERT_DEFAULTS, **raw.get("alerts", {})},
-        "air": {**AIR_DEFAULTS, **raw.get("air", {})},
-        "default_price": raw.get("pricing", {}).get("default_price_per_kwh"),
+        "interval": _env_int("POLL_INTERVAL", poll["interval"]),
+        "interval_active": _env_int("POLL_INTERVAL_ACTIVE", poll["interval_active"]),
+        "report": {
+            **report,
+            "enabled": _env_bool("REPORT_ENABLED", report["enabled"]),
+            "model": _env_str("REPORT_MODEL", report["model"]),
+            "timezone": tz,
+        },
+        "co2_g_per_kwh": _env_float("CO2_G_PER_KWH", raw.get("co2", {}).get("g_per_kwh")),
+        "service": {
+            "warn_days": _env_int("SERVICE_WARN_DAYS", service["warn_days"]),
+            "warn_km": _env_int("SERVICE_WARN_KM", service["warn_km"]),
+        },
+        "alerts": {
+            "stale_hours": _env_num("STALE_HOURS", alerts["stale_hours"]),
+        },
+        "air": {
+            "good": _env_num("AIR_GOOD", air["good"]),
+            "moderate": _env_num("AIR_MODERATE", air["moderate"]),
+        },
+        "default_price": _env_float("DEFAULT_PRICE_PER_KWH", raw.get("pricing", {}).get("default_price_per_kwh")),
         "locations": [
             {"radius_m": DEFAULTS["radius_m"], **loc} for loc in raw.get("location", [])
         ],
