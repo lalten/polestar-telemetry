@@ -1,6 +1,8 @@
 """Minimal stdlib HTTP mock for Docker Compose E2E tests (Polestar M2M, alerts, OpenAI LLM)."""
 
 import json
+import signal
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -153,6 +155,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     server = ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
     try:
         server.serve_forever()
