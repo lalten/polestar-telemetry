@@ -1,11 +1,11 @@
 FROM docker.io/library/python:3.15-slim
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 
-RUN useradd -r -u 10001 app && mkdir /data && chown app /data
+RUN groupadd -r -g 10001 app && useradd -r -u 10001 -g app app && mkdir /data && chown app:app /data
 
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PATH="/app/.venv/bin:$PATH" \
-    DB_PATH=/data/telemetry.db PYTHONUNBUFFERED=1
+    DB_PATH=/data/telemetry.db CONFIG_PATH=/data/config.toml HOME=/tmp PYTHONUNBUFFERED=1
 
 ARG TARGETARCH
 COPY pyproject.toml uv.lock ./

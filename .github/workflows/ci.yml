@@ -54,7 +54,8 @@ jobs:
           docker logs app; exit 1
       - name: The collector entry point imports and the mock-ups stay out of the image
         run: |
-          docker run --rm polestar-telemetry:ci python -c "import polestar.collect, polestar.report"
+          docker run --rm polestar-telemetry:ci python -c "import polestar.collect, polestar.report, polestar.backup, polestar.freshness"
+          docker run --rm polestar-telemetry:ci python -m polestar.freshness --check
           ! docker run --rm polestar-telemetry:ci sh -c 'ls polestar/mock_*.py'
 
   publish:

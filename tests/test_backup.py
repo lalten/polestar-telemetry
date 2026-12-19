@@ -1,0 +1,101 @@
+"""Tests for polestar.backup: WAL-safe gzipped online backups, mode 0600, pruning, stdout streaming, and is_due."""
+import gzip
+import io
+import os
+import sqlite3
+import stat
+import time
+
+from polestar import backup
+from polestar.collect import connect, store
+
+VIN = "TESTVIN0123456789"
+
+
+def make_db(path):
+    db = connect(str(path))
+    store(db, VIN, "battery", {"timestamp": {"seconds": 1000}, "metaEventId": "e1", "batteryChargeLevelPercentage": 72})
+    db.commit()
+    return db
+
+
+def read_gzip_sqlite_count(gz_bytes, tmp_path):
+    restored = tmp_path / "restored.db"
+    restored.write_bytes(gzip.decompress(gz_bytes))
+    conn = sqlite3.connect(str(restored))
+    try:
+        return conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_backup_db_creates_valid_private_gzip_and_handles_spaces(tmp_path):
+    db_path = tmp_path / "telemetry.db"
+    db = make_db(db_path)  # keep live WAL connection open
+    try:
+        dest = tmp_path / "my backups"
+        out, kept = backup.backup_db(db_path, dest, keep=14, now=1_700_000_000)
+        assert kept == 1
+        assert out.exists() and out.parent == dest and out.name.endswith(".db.gz")
+        assert stat.S_IMODE(dest.stat().st_mode) == 0o700
+        assert stat.S_IMODE(out.stat().st_mode) == 0o600
+        assert read_gzip_sqlite_count(out.read_bytes(), tmp_path) == 1
+        assert list(dest.glob(".tmp-backup-*")) == []
+    finally:
+        db.close()
+
+
+def test_backup_db_prunes_oldest_copies_to_keep(tmp_path):
+    db_path = tmp_path / "telemetry.db"
+    make_db(db_path).close()
+    dest = tmp_path / "backups"
+    dest.mkdir()
+    for i in (1, 2, 3):
+        p = dest / f"telemetry-2020010{i}-0000.db.gz"
+        p.write_bytes(b"old")
+        os.utime(p, (1000 + i, 1000 + i))
+
+    out, kept = backup.backup_db(db_path, dest, keep=2, now=1_700_000_000)
+    names = sorted(p.name for p in dest.glob("telemetry-*.db.gz"))
+    assert kept == 2
+    assert len(names) == 2
+    assert out.name in names
+    assert "telemetry-20200103-0000.db.gz" in names
+
+
+def test_backup_db_collision_adds_seconds_suffix(tmp_path):
+    db_path = tmp_path / "telemetry.db"
+    make_db(db_path).close()
+    dest = tmp_path / "backups"
+    out1, _ = backup.backup_db(db_path, dest, keep=14, now=1_700_000_005)
+    out2, kept = backup.backup_db(db_path, dest, keep=14, now=1_700_000_005)
+    assert out1 != out2 and kept == 2 and out2.exists()
+
+
+def test_backup_stdout_streams_valid_gzip_and_cleans_temp(tmp_path, monkeypatch):
+    db_path = tmp_path / "telemetry.db"
+    db = make_db(db_path)
+    tmp_dir = tmp_path / "tmp"
+    tmp_dir.mkdir()
+    monkeypatch.setattr(backup.tempfile, "gettempdir", lambda: str(tmp_dir))
+    try:
+        buf = io.BytesIO()
+        backup.backup_stdout(db_path, out=buf)
+        assert read_gzip_sqlite_count(buf.getvalue(), tmp_path) == 1
+        assert list(tmp_dir.iterdir()) == []
+    finally:
+        db.close()
+
+
+def test_is_due(tmp_path):
+    dest = tmp_path / "backups"
+    assert backup.is_due(dest, interval_hours=24, now=10_000) is True
+    dest.mkdir()
+    assert backup.is_due(dest, interval_hours=24, now=10_000) is True
+
+    p = dest / "telemetry-20260101-0000.db.gz"
+    p.write_bytes(b"ok")
+    now = time.time()
+    os.utime(p, (now - 3600, now - 3600))
+    assert backup.is_due(dest, interval_hours=24, now=now) is False
+    assert backup.is_due(dest, interval_hours=1, now=now) is True

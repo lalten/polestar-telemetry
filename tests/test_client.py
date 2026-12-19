@@ -93,3 +93,14 @@ def test_gives_up_after_three_server_errors(make):
     with pytest.raises(httpx.HTTPStatusError):
         c.vehicles()
     assert len(gets(calls)) == 3
+
+
+def test_defaults_endpoint_and_empty_account_id(monkeypatch):
+    monkeypatch.setattr(client_mod, "load_dotenv", lambda: None)
+    monkeypatch.delenv("M2M_ENDPOINT", raising=False)
+    monkeypatch.setenv("APP_ID", "my-app")
+    monkeypatch.setenv("SECRET", "my-secret")
+    monkeypatch.setenv("ACCOUNT_ID", "")
+    c = PolestarClient(http=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={}))))
+    assert c.base == "https://pc-api.polestar.com/eu-north-1/data-portal/m2m"
+    assert c.account_id == "my-app"

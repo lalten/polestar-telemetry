@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from . import config
+from . import backup, config, freshness
 from .client import DOMAINS, PolestarClient
 from .derive import CHARGING_STATES
 
@@ -169,6 +169,8 @@ def main():
     args = ap.parse_args()
 
     client, db = PolestarClient(), connect()
+    stale = False
+    last_freshness = 0.0
     while True:
         cfg = config.load()  # re-read each cycle so edits apply without a restart
         idle = args.interval or cfg["interval"]
@@ -180,6 +182,20 @@ def main():
             print(stamp, "error:", type(e).__name__, flush=True)
         if args.once:
             break
+        mono = time.monotonic()
+        if last_freshness == 0.0 or mono - last_freshness >= 300:
+            stale = freshness.check_and_notify(db, cfg, stale)
+            last_freshness = mono
+        backup_dir = os.environ.get("BACKUP_DIR", "")
+        if backup_dir:
+            keep = int(os.environ.get("BACKUP_KEEP", "14"))
+            interval_h = float(os.environ.get("BACKUP_INTERVAL_HOURS", "24"))
+            if keep > 0 and os.path.exists(DB_PATH) and backup.is_due(backup_dir, interval_hours=interval_h):
+                try:
+                    out, _ = backup.backup_db(DB_PATH, backup_dir, keep=keep)
+                    print(stamp, "backup written:", out.name, flush=True)
+                except (OSError, sqlite3.Error) as e:
+                    freshness.notify("Polestar backup failed", f"database backup failed ({type(e).__name__})")
         time.sleep(active if is_active(db) else idle)
 
 
