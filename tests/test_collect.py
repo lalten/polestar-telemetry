@@ -139,3 +139,67 @@ def test_is_active_isolates_vins(db, tmp_path, monkeypatch):
     assert collect.is_active(db, vin=vin2)
     monkeypatch.setenv("POLESTAR_VIN", vin2)
     assert collect.is_active(db)
+
+
+def test_format_error_oauth2_json():
+    req = httpx.Request("POST", "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token")
+    res = httpx.Response(401, json={"error": "invalid_client", "error_description": "Invalid client credentials"}, request=req)
+    exc = httpx.HTTPStatusError("401", request=req, response=res)
+    assert collect._format_error(exc) == (
+        "HTTP 401 POST /eu-north-1/data-portal/m2m/token (invalid_client: Invalid client credentials)"
+    )
+
+
+def test_format_error_m2m_json():
+    req = httpx.Request("GET", "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/v1/vehicles")
+    res = httpx.Response(403, json={"error": {"code": "AUTHZ_NO_BINDING", "message": "No VIN authorization binding"}}, request=req)
+    exc = httpx.HTTPStatusError("403", request=req, response=res)
+    assert collect._format_error(exc) == (
+        "HTTP 403 GET /eu-north-1/data-portal/m2m/v1/vehicles (AUTHZ_NO_BINDING: No VIN authorization binding)"
+    )
+
+
+def test_format_error_redacts_vin_and_omits_non_json_body():
+    req = httpx.Request("GET", f"https://pc-api.polestar.com/eu-north-1/data-portal/m2m/v1/vehicles/{VIN}/telemetry/battery")
+    res = httpx.Response(502, text="<html><body>Bad Gateway</body></html>", request=req)
+    exc = httpx.HTTPStatusError("502", request=req, response=res)
+    formatted = collect._format_error(exc)
+    assert formatted == "HTTP 502 GET /eu-north-1/data-portal/m2m/v1/vehicles/<vin>/telemetry/battery"
+    assert VIN not in formatted
+    assert "<html>" not in formatted
+
+
+def test_format_error_non_status_httpx_and_value_error():
+    timeout = httpx.ReadTimeout("timed out", request=httpx.Request("POST", "https://api.example/m2m/token"))
+    assert collect._format_error(timeout) == "ReadTimeout POST /m2m/token"
+    assert collect._format_error(ValueError("bad bool")) == "ValueError: bad bool"
+
+
+def test_collect_once_logs_domain_error_detail_and_redacts_vin(db, capsys):
+    req = httpx.Request("GET", f"https://pc-api.polestar.com/eu-north-1/data-portal/m2m/v1/vehicles/{VIN}/telemetry/health")
+    res = httpx.Response(403, json={"error": {"code": "AUTHZ_VIN_UNAUTHORIZED", "message": f"VIN {VIN} rejected"}}, request=req)
+    exc = httpx.HTTPStatusError("403", request=req, response=res)
+    collect.collect_once(FakeClient({"health": exc}), db)
+    out = capsys.readouterr().out
+    assert "health: HTTP 403 (AUTHZ_VIN_UNAUTHORIZED: VIN <vin> rejected)" in out
+    assert VIN not in out
+
+
+def test_main_logs_detailed_http_status_error(db, tmp_path, monkeypatch, capsys):
+    import sys
+
+    req = httpx.Request("POST", "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token")
+    res = httpx.Response(401, json={"error": "invalid_client", "error_description": "Invalid client credentials"}, request=req)
+    exc = httpx.HTTPStatusError("401", request=req, response=res)
+
+    class FailingClient:
+        def vehicles(self):
+            raise exc
+
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "none.toml"))
+    monkeypatch.setattr(sys, "argv", ["collect", "--once"])
+    monkeypatch.setattr(collect, "PolestarClient", FailingClient)
+    monkeypatch.setattr(collect, "connect", lambda: db)
+    collect.main()
+    out = capsys.readouterr().out
+    assert "error: HTTP 401 POST /eu-north-1/data-portal/m2m/token (invalid_client: Invalid client credentials)" in out

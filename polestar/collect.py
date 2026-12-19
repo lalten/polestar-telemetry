@@ -110,6 +110,55 @@ def store(db, vin, domain, data):
     return cur.rowcount == 1
 
 
+def _safe_path(request):
+    """URL path with any VIN segment after /vehicles/ redacted."""
+    path = request.url.path if request is not None else ""
+    parts = path.split("/")
+    for i, part in enumerate(parts):
+        if part == "vehicles" and i + 1 < len(parts) and parts[i + 1]:
+            parts[i + 1] = "<vin>"
+    return "/".join(parts)
+
+
+def _http_error_detail(response, redact=None):
+    """Extract a short, safe error summary from a JSON API error response (OAuth2 or M2M)."""
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    err = body.get("error")
+    if isinstance(err, dict):
+        code, msg = err.get("code"), err.get("message")
+        parts = [str(p).strip() for p in (code, msg) if p]
+    elif isinstance(err, str):
+        desc = body.get("error_description")
+        parts = [str(p).strip() for p in (err, desc) if p]
+    else:
+        return ""
+    text = " ".join(": ".join(parts).split())
+    if redact:
+        text = text.replace(redact, "<vin>")
+    return text[:200]
+
+
+def _format_error(exc):
+    """Concise, secret-free error description for collector logs."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        req = exc.request
+        where = f" {req.method} {_safe_path(req)}" if req is not None else ""
+        detail = _http_error_detail(exc.response)
+        suffix = f" ({detail})" if detail else ""
+        return f"HTTP {exc.response.status_code}{where}{suffix}"
+    if isinstance(exc, httpx.HTTPError):
+        req = getattr(exc, "request", None)
+        where = f" {req.method} {_safe_path(req)}" if req is not None else ""
+        return f"{type(exc).__name__}{where}"
+    msg = " ".join(str(exc).split())
+    return f"{type(exc).__name__}: {msg[:200]}" if msg else type(exc).__name__
+
+
 def collect_once(client, db):
     """Poll every domain once. A failing domain (HTTP error, timeout) is skipped so the others still
     get stored; whatever was fetched is committed even if a later call raises."""
@@ -126,10 +175,11 @@ def collect_once(client, db):
                     data = client.telemetry(vin, domain)["data"]
                 except httpx.HTTPStatusError as e:
                     if e.response.status_code != 404:   # 404 = the car has no data for this domain (e.g. charge locations)
-                        print(f"{domain}: HTTP {e.response.status_code}")
+                        detail = _http_error_detail(e.response, redact=vin)
+                        print(f"{domain}: HTTP {e.response.status_code}{f' ({detail})' if detail else ''}", flush=True)
                     continue
                 except httpx.HTTPError as e:            # timeout, connection reset: skip this domain only
-                    print(f"{domain}: {type(e).__name__}")
+                    print(f"{domain}: {type(e).__name__}", flush=True)
                     continue
                 fetched = True
                 new[domain] = new.get(domain, 0) + store(db, vin, domain, data)
@@ -179,7 +229,7 @@ def main():
         try:
             print(stamp, "new rows:", collect_once(client, db), flush=True)
         except (httpx.HTTPError, sqlite3.Error, KeyError, ValueError) as e:   # keep polling through a bad cycle
-            print(stamp, "error:", type(e).__name__, flush=True)
+            print(stamp, "error:", _format_error(e), flush=True)
         if args.once:
             break
         mono = time.monotonic()
