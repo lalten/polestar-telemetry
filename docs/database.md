@@ -33,8 +33,8 @@ erDiagram
     report_schedule {
         INTEGER id PK "always 1"
         INTEGER enabled "NULL or 1 = on, 0 = off"
-        TEXT run_time "local HH:MM, or NULL for default 08:15"
-        TEXT last_run_date "local YYYY-MM-DD of last daily check"
+        TEXT cadence "daily/weekly/monthly/quarterly/yearly, or NULL for weekly"
+        TEXT last_run_date "local YYYY-MM-DD of last scheduled check"
         TEXT updated_at
     }
     session_costs {
@@ -74,7 +74,7 @@ Dotted lines are conventions kept by the code, not foreign keys: SQLite is not a
 | `poll_status` | collector (`collect_once`) | A single row: the time of the last poll that fetched data. Liveness comes from this, not from the newest event, because a parked car sends nothing for hours. |
 | `reports` | collector scheduler or dashboard, behind OIDC admin access (`report.store`) | The period summaries, one per period id (`week` column: `2026-W47`, `2026-11`, `2026-Q4` or `2026`), and the aggregates each was written from. No VIN or coordinates. |
 | `report_failures` | collector scheduler or dashboard (`report.record_failure`) | A period whose report could not be written; shown as a warning on the Report tab until that period has a report. |
-| `report_schedule` | collector scheduler and dashboard, behind OIDC admin access (`report.py`) | Daily automatic report schedule (`enabled`, `run_time`; defaults to enabled at `08:15`) and the local `last_run_date`. |
+| `report_schedule` | collector scheduler and dashboard, behind OIDC admin access (`report.py`) | Automatic report schedule (`enabled`, `cadence`; defaults to enabled `weekly`, Mondays at `00:00`) and the local `last_run_date`. |
 | `session_costs` | dashboard, behind OIDC admin access (`costs.py`) | What you actually paid for a charge session, which replaces the tariff estimate. |
 | `session_locations` | dashboard, behind OIDC admin access (`costs.py`) | Where a charge session really was, which replaces the detected place: a `config.toml` location name (priced with its tariff and fee) or any other label (priced at the default price). |
 | `place_labels` | dashboard, behind OIDC admin access (`path.py`) | A name for a place the Path tab grouped automatically. |

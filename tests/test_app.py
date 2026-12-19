@@ -422,7 +422,6 @@ def test_report_trigger_all_view_runs_due_reports(app, demo_db, monkeypatch):
 
 
 def test_report_schedule_can_be_updated_as_admin(app, demo_db):
-    import datetime as dt
     try:
         at = app.run()
         assert not at.exception
@@ -433,15 +432,15 @@ def test_report_schedule_can_be_updated_as_admin(app, demo_db):
         assert any("Automatic reports are off." in c.value for c in at.caption)
         with collect.connect(demo_db) as db:
             sched = report.effective_schedule(db)
-            assert sched == {"enabled": False, "time": "08:15", "last_run_date": None}
+            assert sched == {"enabled": False, "cadence": "weekly", "last_run_date": None}
 
         at.toggle(key="report_sched_enabled").set_value(True).run()
-        at.time_input(key="report_sched_time").set_value(dt.time(10, 30)).run()
+        at.segmented_control(key="report_sched_cadence").set_value("monthly").run()
         next(b for b in at.button if b.label == "Save schedule").click().run()
         assert not at.exception
-        assert any("Daily at 10:30" in c.value for c in at.caption)
+        assert any("Monthly · 1st of each month at 00:00" in c.value for c in at.caption)
         with collect.connect(demo_db) as db:
             sched = report.effective_schedule(db)
-            assert sched == {"enabled": True, "time": "10:30", "last_run_date": None}
+            assert sched == {"enabled": True, "cadence": "monthly", "last_run_date": None}
     finally:
         _clear_reports(demo_db)

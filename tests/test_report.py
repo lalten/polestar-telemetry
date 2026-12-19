@@ -498,27 +498,71 @@ def test_run_due_runs_due_and_continues_on_failure(db, monkeypatch):
 
 def test_schedule_state_helpers_preserve_last_run(db):
     assert report.effective_schedule(db) == {
-        "enabled": True, "time": "08:15", "last_run_date": None,
+        "enabled": True, "cadence": "weekly", "last_run_date": None,
     }
     report.record_schedule_run(db, dt.date(2026, 5, 20))
-    report.set_schedule(db, False, "9:30")
+    report.set_schedule(db, False, " Monthly ")
     assert report.effective_schedule(db) == {
-        "enabled": False, "time": "09:30", "last_run_date": "2026-05-20",
+        "enabled": False, "cadence": "monthly", "last_run_date": "2026-05-20",
     }
     report.record_schedule_run(db, dt.date(2026, 5, 21))
     assert report.effective_schedule(db) == {
-        "enabled": False, "time": "09:30", "last_run_date": "2026-05-21",
+        "enabled": False, "cadence": "monthly", "last_run_date": "2026-05-21",
     }
-    report.set_schedule(db, True, " 23:59 ")
+    report.set_schedule(db, True, "YEARLY")
     assert report.effective_schedule(db) == {
-        "enabled": True, "time": "23:59", "last_run_date": "2026-05-21",
+        "enabled": True, "cadence": "yearly", "last_run_date": "2026-05-21",
     }
-    for bad in ("off", "", None, False, True, 815, "25:00", "12:60", "8:5", "008:15", "bogus", "08:15:00"):
+    for bad in ("off", "", None, False, True, 7, "08:15", "hourly", "bogus"):
         with pytest.raises(ValueError, match="invalid report schedule"):
             report.set_schedule(db, True, bad)
 
 
-def test_maybe_run_scheduled_gates_runs_once_daily_and_notifies(db, monkeypatch):
+def test_schedule_migration_adds_cadence_and_defaults_weekly(tmp_path):
+    import sqlite3
+    path = str(tmp_path / "legacy.db")
+    with sqlite3.connect(path) as raw:
+        raw.execute(
+            """CREATE TABLE report_schedule (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                enabled INTEGER,
+                run_time TEXT,
+                last_run_date TEXT,
+                updated_at TEXT
+            )"""
+        )
+        raw.execute(
+            "INSERT INTO report_schedule (id, enabled, run_time, last_run_date, updated_at) "
+            "VALUES (1, 1, '08:15', '2026-05-10', '2026-05-10T06:15:00+00:00')"
+        )
+        raw.commit()
+    with connect(path) as migrated:
+        cols = {r[1] for r in migrated.execute("PRAGMA table_info(report_schedule)").fetchall()}
+        assert "cadence" in cols and "run_time" not in cols
+        assert report.effective_schedule(migrated) == {
+            "enabled": True, "cadence": "weekly", "last_run_date": "2026-05-10",
+        }
+    fresh_cols = {r[1] for r in connect(str(tmp_path / "fresh.db")).execute("PRAGMA table_info(report_schedule)").fetchall()}
+    assert "cadence" in fresh_cols and "run_time" not in fresh_cols
+
+
+def test_schedule_interval_helpers():
+    assert report.schedule_interval_start("daily", dt.date(2026, 5, 20)) == dt.date(2026, 5, 20)
+    assert report.schedule_interval_start("weekly", dt.date(2026, 5, 20)) == dt.date(2026, 5, 18)
+    assert report.schedule_interval_start("monthly", dt.date(2026, 5, 20)) == dt.date(2026, 5, 1)
+    assert report.schedule_interval_start("quarterly", dt.date(2026, 5, 20)) == dt.date(2026, 4, 1)
+    assert report.schedule_interval_start("yearly", dt.date(2026, 5, 20)) == dt.date(2026, 1, 1)
+
+    assert report.next_schedule_on_or_after("daily", dt.date(2026, 5, 20)) == dt.date(2026, 5, 20)
+    assert report.next_schedule_on_or_after("weekly", dt.date(2026, 5, 18)) == dt.date(2026, 5, 18)
+    assert report.next_schedule_on_or_after("weekly", dt.date(2026, 5, 20)) == dt.date(2026, 5, 25)
+    assert report.next_schedule_on_or_after("monthly", dt.date(2026, 5, 1)) == dt.date(2026, 5, 1)
+    assert report.next_schedule_on_or_after("monthly", dt.date(2026, 5, 20)) == dt.date(2026, 6, 1)
+    assert report.next_schedule_on_or_after("quarterly", dt.date(2026, 5, 20)) == dt.date(2026, 7, 1)
+    assert report.next_schedule_on_or_after("yearly", dt.date(2026, 5, 20)) == dt.date(2027, 1, 1)
+
+
+def test_maybe_run_scheduled_gates_runs_per_interval_and_notifies(db, monkeypatch):
     from polestar import config
     notes = []
 
@@ -528,44 +572,42 @@ def test_maybe_run_scheduled_gates_runs_once_daily_and_notifies(db, monkeypatch)
     # Disabled via [report] enabled = false
     monkeypatch.setenv("REPORT_ENABLED", "false")
     monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
-    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 9, 0, tzinfo=TZ), notify=notify) is None
+    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify) is None
     monkeypatch.delenv("REPORT_ENABLED")
 
     # Disabled in SQLite report_schedule
-    report.set_schedule(db, False, "08:15")
-    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 9, 0, tzinfo=TZ), notify=notify) is None
-    report.set_schedule(db, True, "08:15")
-
-    # Before scheduled time
-    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 8, 14, tzinfo=TZ), notify=notify) is None
+    report.set_schedule(db, False, "weekly")
+    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify) is None
+    report.set_schedule(db, True, "weekly")
 
     # No API key: silent skip (does not notify or mark last_run_date)
     monkeypatch.delenv("REPORT_OPENAI_API_KEY")
-    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 8, 15, tzinfo=TZ), notify=notify) is None
+    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify) is None
     assert notes == [] and report.effective_schedule(db)["last_run_date"] is None
 
-    # Misconfigured provider (two keys, no provider): notifies once and records last_run_date
+    # Misconfigured provider (two keys, no provider): notifies once per interval and records last_run_date
     monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
     monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
-    out_err = report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 8, 15, tzinfo=TZ), notify=notify)
+    out_err = report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify)
     assert out_err and "multiple report API keys" in out_err["error"]
     assert len(notes) == 1 and notes[0][0] == "Polestar report failed"
-    # Second check same day does not re-run
-    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 18, 0, tzinfo=TZ), notify=notify) is None
+    # Later polls in the same week do not re-run
+    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 18, 0, tzinfo=TZ), notify=notify) is None
+    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 17, 23, 59, tzinfo=TZ), notify=notify) is None
     assert len(notes) == 1
 
-    # Next day with one key: generates due W20
+    # Next week at 00:00 with one key: generates due W20
     monkeypatch.delenv("REPORT_ANTHROPIC_API_KEY")
     http = _mock_http(lambda req: httpx.Response(200, json={"choices": [{"message": {"content": "## Scheduled W20"}}]}))
     out = report.maybe_run_scheduled(
-        db, config.load(), now=dt.datetime(2026, 5, 21, 8, 15, tzinfo=TZ),
+        db, config.load(), now=dt.datetime(2026, 5, 18, 0, 0, tzinfo=TZ),
         notify=notify, http=http,
     )
     assert out["results"][0]["period"] == "2026-W20" and out["results"][0]["status"] == "generated"
     assert report.get(db, "2026-W20")["markdown"] == "## Scheduled W20"
     assert len(notes) == 1
 
-    # Generation failure on another day notifies without DB data
+    # Generation failure on the next week's boundary notifies without DB data
     monkeypatch.setattr(report.time, "sleep", lambda _: None)
     n = 300
     n += 1; snap(db, n, "odometer", epoch(20, 7), odometerMeters=5_200_000)
@@ -575,8 +617,31 @@ def test_maybe_run_scheduled_gates_runs_once_daily_and_notifies(db, monkeypatch)
     db.commit()
     bad = _mock_http(lambda req: httpx.Response(500, json={"error": {"message": "server down"}}))
     out_fail = report.maybe_run_scheduled(
-        db, config.load(), now=dt.datetime(2026, 5, 26, 9, 0, tzinfo=TZ),
+        db, config.load(), now=dt.datetime(2026, 5, 25, 0, 0, tzinfo=TZ),
         notify=notify, http=bad,
     )
     assert out_fail["results"][0]["status"] == "failed"
     assert len(notes) == 2 and "2026-W21" in notes[1][1] and VIN not in notes[1][1]
+
+
+@pytest.mark.parametrize(
+    "cadence,first_run,same_interval,next_interval",
+    [
+        ("daily", dt.datetime(2026, 5, 18, 0, 0, tzinfo=TZ), dt.datetime(2026, 5, 18, 23, 59, tzinfo=TZ), dt.datetime(2026, 5, 19, 0, 0, tzinfo=TZ)),
+        ("weekly", dt.datetime(2026, 5, 18, 0, 0, tzinfo=TZ), dt.datetime(2026, 5, 24, 23, 59, tzinfo=TZ), dt.datetime(2026, 5, 25, 0, 0, tzinfo=TZ)),
+        ("monthly", dt.datetime(2026, 5, 1, 0, 0, tzinfo=TZ), dt.datetime(2026, 5, 31, 23, 59, tzinfo=TZ), dt.datetime(2026, 6, 1, 0, 0, tzinfo=TZ)),
+        ("quarterly", dt.datetime(2026, 4, 1, 0, 0, tzinfo=TZ), dt.datetime(2026, 6, 30, 23, 59, tzinfo=TZ), dt.datetime(2026, 7, 1, 0, 0, tzinfo=TZ)),
+        ("yearly", dt.datetime(2026, 1, 1, 0, 0, tzinfo=TZ), dt.datetime(2026, 12, 31, 23, 59, tzinfo=TZ), dt.datetime(2027, 1, 1, 0, 0, tzinfo=TZ)),
+    ],
+)
+def test_maybe_run_scheduled_cadence_boundaries(db, monkeypatch, cadence, first_run, same_interval, next_interval):
+    from polestar import config
+    monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
+    report.set_schedule(db, True, cadence)
+    http = _mock_http(lambda req: httpx.Response(200, json={"choices": [{"message": {"content": "## ok"}}]}))
+
+    assert report.maybe_run_scheduled(db, config.load(), now=first_run, http=http) is not None
+    assert report.effective_schedule(db)["last_run_date"] == first_run.date().isoformat()
+    assert report.maybe_run_scheduled(db, config.load(), now=same_interval, http=http) is None
+    assert report.maybe_run_scheduled(db, config.load(), now=next_interval, http=http) is not None
+    assert report.effective_schedule(db)["last_run_date"] == next_interval.date().isoformat()
