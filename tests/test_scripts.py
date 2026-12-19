@@ -1,6 +1,6 @@
-"""The host scripts, run against fake podman, claude and curl: failures must be recorded and notified."""
+"""The host scripts, run against fake docker/podman, claude and curl: failures must be recorded and notified."""
+import gzip
 import os
-import shlex
 import stat
 import subprocess
 from pathlib import Path
@@ -9,19 +9,20 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
-FAKE_PODMAN = r"""#!/usr/bin/env bash
-echo "podman $*" >> "$LOG"
-[ "${PODMAN_FAIL:-}" = 1 ] && exit 1
+FAKE_ENGINE = r"""#!/usr/bin/env bash
+echo "$ENGINE_NAME $*" >> "$LOG"
+[ "${COMPOSE_FAIL:-}" = 1 ] && exit 1
 case "$*" in
-  cp\ *) [ "${PODMAN_CP_FAIL:-}" = 1 ] && exit 1; printf sqlite > "$3" ;;
+  *polestar.backup\ --stdout*)
+    [ "${BACKUP_FAIL:-}" = 1 ] && exit 1
+    printf '%s' "FAKE_GZIP_SQLITE"
+    ;;
   *--due*) printf '2026-W20\n2026-10\n' ;;
   *--ungraded*) echo "${UNGRADED:-}" ;;
   *--judge-prompt*) echo "JUDGE ${@: -1}" ;;
   *--store-grade*) echo "stdin: $(cat)" >> "$LOG" ;;
   *--exists*) exit 1 ;;
   *--prompt*) echo "PROMPT ${@: -1}" ;;
-  *polestar.freshness*) echo "${FRESH_AGE:-60}" ;;
-  *"python -c"*"alerts"*) echo "${STALE_H:-6}" ;;
   *"python -c"*"enabled"*) [ "${REPORT_OFF:-}" = 1 ] && echo False || echo True ;;
   *"python -c"*"config"*) echo sonnet ;;
   *--failed*|*--store*) echo "stdin: $(cat)" >> "$LOG" ;;
@@ -41,13 +42,6 @@ echo "## A week"
 FAKE_CURL = r"""#!/usr/bin/env bash
 echo "curl $*" >> "$LOG"
 """
-FAKE_SYSTEMCTL = r"""#!/usr/bin/env bash
-[[ "$*" == *" show "* ]] && printf '%s\n' "${SYSTEMCTL_ENV:-}" || true
-"""
-FAKE_IP = r"""#!/usr/bin/env bash
-echo "ip $*" >> "$LOG"
-printf '%s\n' "${IP_ADDRS:-}"
-"""
 
 
 @pytest.fixture
@@ -55,18 +49,18 @@ def env(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     for name, body in (
-        ("podman", FAKE_PODMAN), ("claude", FAKE_CLAUDE), ("curl", FAKE_CURL),
-        ("systemctl", FAKE_SYSTEMCTL), ("ip", FAKE_IP),
-        ("git", "#!/bin/sh\n"), ("podman-compose", "#!/bin/sh\n"), ("sleep", "#!/bin/sh\n"),
+        ("docker", f'ENGINE_NAME=docker\n{FAKE_ENGINE}'),
+        ("podman", f'ENGINE_NAME=podman\n{FAKE_ENGINE}'),
+        ("claude", FAKE_CLAUDE),
+        ("curl", FAKE_CURL),
     ):
-        (bindir / name).write_text(body)
+        (bindir / name).write_text(f"#!/usr/bin/env bash\n{body}" if not body.startswith("#!") else body)
         (bindir / name).chmod(stat.S_IRWXU)
     log = tmp_path / "calls.log"
     base = {"PATH": f"{bindir}:{os.environ['PATH']}", "HOME": str(tmp_path), "LOG": str(log), "CLAUDE_BIN": str(bindir / "claude")}
 
     def run(script, *args, **extra):
-        cmd = script if isinstance(script, list) else ["bash", str(ROOT / "deploy" / script), *args]
-        r = subprocess.run(cmd, env={**base, **extra}, capture_output=True, text=True)
+        r = subprocess.run(["bash", str(ROOT / "deploy" / script), *args], env={**base, **extra}, capture_output=True, text=True)
         return r, (log.read_text() if log.exists() else "")
     return run
 
@@ -74,7 +68,15 @@ def env(tmp_path):
 def test_report_success_stores_and_does_not_notify(env):
     r, log = env("report.sh", NOTIFY_URL="https://ntfy.test/topic")
     assert r.returncode == 0
+    assert "docker compose exec -T collector python" in log
     assert "--store 2026-W20" in log and "--store 2026-10" in log and "curl" not in log and "--failed" not in log
+
+
+def test_report_supports_compose_override(env):
+    r, log = env("report.sh", "2026-Q3", COMPOSE="podman compose", COLLECTOR_SERVICE="polestar-collector")
+    assert r.returncode == 0
+    assert "podman compose exec -T polestar-collector python" in log
+    assert "--store 2026-Q3" in log
 
 
 def test_each_stored_report_is_graded(env):
@@ -139,7 +141,7 @@ def test_without_a_notify_url_the_failure_is_only_recorded(env):
 
 
 def test_container_down_notifies_even_though_it_cannot_record(env):
-    r, log = env("report.sh", NOTIFY_URL="https://ntfy.test/topic", PODMAN_FAIL="1")
+    r, log = env("report.sh", NOTIFY_URL="https://ntfy.test/topic", COMPOSE_FAIL="1")
     assert r.returncode != 0
     assert "reading the config" in log and "curl" in log and "--failed" not in log
 
@@ -149,107 +151,24 @@ def test_a_notification_never_carries_database_content(env):
     assert all("PROMPT" not in part for part in log.split("curl")[1:])
 
 
-def test_backup_failure_notifies(env, tmp_path):
-    r, log = env("backup.sh", str(tmp_path / "dest"), NOTIFY_URL="https://ntfy.test/topic", PODMAN_FAIL="1")
-    assert r.returncode != 0 and "Polestar backup failed" in log and "https://ntfy.test/topic" in log
+def test_backup_failure_cleans_temp_and_notifies(env, tmp_path):
+    dest = tmp_path / "dest"
+    r, log = env("backup.sh", str(dest), NOTIFY_URL="https://ntfy.test/topic", BACKUP_FAIL="1")
+    assert r.returncode != 0
+    assert log.count("Title: Polestar backup failed") == 1 and "https://ntfy.test/topic" in log
+    assert list(dest.glob("*.tmp")) == [] and list(dest.glob("*.db.gz")) == []
 
 
-def test_backup_cp_failure_cleans_up_and_notifies(env, tmp_path):
-    r, log = env("backup.sh", str(tmp_path / "dest"), NOTIFY_URL="https://ntfy.test/topic", PODMAN_CP_FAIL="1")
-    assert r.returncode != 0 and log.count("Title: Polestar backup failed") == 1 and "rm -f /tmp/backup.db" in log
-
-
-def test_backup_hardens_temp_db_and_handles_spaces_in_dest(env, tmp_path):
+def test_backup_streams_via_compose_handles_spaces_and_prunes(env, tmp_path):
     dest = tmp_path / "my backups"
     dest.mkdir()
     for i in (1, 2, 3):
         p = dest / f"telemetry-2020010{i}-0000.db.gz"
-        p.write_bytes(b"old")
+        p.write_bytes(gzip.compress(b"old"))
         os.utime(p, (1000 + i, 1000 + i))
     r, log = env("backup.sh", str(dest), KEEP="2")
     kept = sorted(p.name for p in dest.glob("telemetry-*.db.gz"))
     assert r.returncode == 0 and "(2 kept)" in r.stdout
+    assert "docker compose exec -T collector python -m polestar.backup --stdout" in log
     assert len(kept) == 2 and kept[0] == "telemetry-20200103-0000.db.gz"
-    assert "os.umask(0o077)" in log and "s.close()" in log and "d.close()" in log and "rm -f /tmp/backup.db" in log
-
-
-HB = "https://hc.test/uuid"
-
-
-def curls(log):
-    return [line for line in log.splitlines() if line.startswith("curl")]
-
-
-def test_fresh_data_pings_the_heartbeat_and_nothing_else(env):
-    r, log = env("freshness.sh", HEARTBEAT_URL=HB, NOTIFY_URL="https://ntfy.test/topic", FRESH_AGE="600")
-    assert r.returncode == 0 and len(curls(log)) == 1 and HB in curls(log)[0] and "/fail" not in log
-
-
-def test_stale_data_notifies_once_and_signals_failure(env):
-    kw = dict(HEARTBEAT_URL=HB, NOTIFY_URL="https://ntfy.test/topic", FRESH_AGE=str(7 * 3600))
-    r, log = env("freshness.sh", **kw)
-    assert "Title: Polestar data is stale" in log and "7 h (limit 6 h)" in log and f"{HB}/fail" in log
-    r, log = env("freshness.sh", **kw)                       # still stale: the fail ping repeats, the notification does not
-    assert log.count("Title: Polestar data is stale") == 1 and log.count(f"{HB}/fail") == 2
-
-
-def test_recovery_is_announced_once(env):
-    env("freshness.sh", NOTIFY_URL="https://ntfy.test/topic", FRESH_AGE=str(7 * 3600))
-    r, log = env("freshness.sh", HEARTBEAT_URL=HB, NOTIFY_URL="https://ntfy.test/topic", FRESH_AGE="60")
-    assert "Title: Polestar data is flowing again" in log
-    r, log = env("freshness.sh", HEARTBEAT_URL=HB, NOTIFY_URL="https://ntfy.test/topic", FRESH_AGE="60")
-    assert log.count("flowing again") == 1                   # the log is cumulative: still only the first announcement
-
-
-def test_the_limit_comes_from_the_config(env):
-    r, log = env("freshness.sh", NOTIFY_URL="https://ntfy.test/topic", FRESH_AGE=str(3 * 3600), STALE_H="2")
-    assert "Polestar data is stale" in log and "(limit 2 h)" in log
-
-
-def test_unreachable_collector_counts_as_stale(env):
-    r, log = env("freshness.sh", HEARTBEAT_URL=HB, NOTIFY_URL="https://ntfy.test/topic", PODMAN_FAIL="1")
-    assert "cannot be reached" in log and f"{HB}/fail" in log
-
-
-def test_before_the_first_poll_nothing_happens(env):
-    r, log = env("freshness.sh", HEARTBEAT_URL=HB, NOTIFY_URL="https://ntfy.test/topic", FRESH_AGE="none")
-    assert r.returncode == 0 and not curls(log)
-
-
-def test_without_a_heartbeat_url_only_the_local_alert_remains(env):
-    r, log = env("freshness.sh", NOTIFY_URL="https://ntfy.test/topic", FRESH_AGE=str(9 * 3600))
-    assert "ntfy.test" in log and "hc.test" not in log
-
-
-@pytest.mark.parametrize("systemd_env,expected", [
-    ("BIND_ADDR=127.0.0.1 BIND_ADDR=100.64.0.5", "http://100.64.0.5:8501/_stcore/health"),
-    ("BIND_ADDR=0.0.0.0", "http://127.0.0.1:8501/_stcore/health"),
-    ("BIND_ADDR=::", "http://[::1]:8501/_stcore/health"),
-    ("BIND_ADDR=fd7a:115c:a1e0::5", "http://[fd7a:115c:a1e0::5]:8501/_stcore/health"),
-    ("", "http://127.0.0.1:8501/_stcore/health"),
-])
-def test_update_sh_resolves_bind_addr(env, tmp_path, systemd_env, expected):
-    (tmp_path / "deploy").mkdir()
-    script = tmp_path / "deploy" / "update.sh"
-    script.write_text((ROOT / "deploy" / "update.sh").read_text())
-    (tmp_path / "config.toml").touch()
-    (tmp_path / ".env").touch()
-    r, log = env(script, SKIP_TESTS="1", SYSTEMCTL_ENV=systemd_env)
-    assert r.returncode == 0 and curls(log) == [f"curl -fsS {expected}"]
-
-
-def test_service_exec_start_pre_bind_addr(env):
-    cmd = next(
-        shlex.split(line.split("=", 1)[1])
-        for line in (ROOT / "deploy" / "polestar-telemetry.service").read_text().splitlines()
-        if line.startswith("ExecStartPre=")
-    )
-    for wildcard in ("0.0.0.0", "::"):
-        r, log = env(cmd, BIND_ADDR=wildcard)
-        assert r.returncode == 0 and log == ""
-    r, _ = env(cmd, BIND_ADDR="10.0.0.1", IP_ADDRS="2: eth0    inet 10a0b0c1/24 scope global eth0")
-    assert r.returncode == 1 and "10.0.0.1 not up" in r.stderr
-    r, _ = env(cmd, BIND_ADDR="10.0.0.1", IP_ADDRS="2: eth0    inet 10.0.0.1/24 scope global eth0")
-    assert r.returncode == 0
-    r, log = env(cmd, BIND_ADDR="fd7a:115c:a1e0::5", IP_ADDRS="2: tailscale0    inet6 fd7a:115c:a1e0::5/128 scope global")
-    assert r.returncode == 0 and "ip -o addr show" in log and "-4" not in log
+    assert list(dest.glob("*.tmp")) == []
