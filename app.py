@@ -1,5 +1,4 @@
 """Streamlit dashboard over data/telemetry.db. Run: mise run app"""
-import datetime as dt
 import json
 import math
 import os
