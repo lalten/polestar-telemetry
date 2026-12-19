@@ -1,6 +1,22 @@
 # Polestar telemetry stack (Docker Compose).
 # Copy .env.example to .env (or pass variables via your environment), then run: docker compose up -d
-# Optional config.toml lives at /data/config.toml (same volume as telemetry.db) and reloads without a restart.
+# Optional config.toml lives at /data/config.toml (only needed for [[location]] / tariff tables) and reloads without a restart.
+
+x-config-env: &config-env
+  TZ: ${TZ:-}
+  POLESTAR_TIMEZONE: ${POLESTAR_TIMEZONE:-}
+  POLESTAR_VIN: ${POLESTAR_VIN:-}
+  POLL_INTERVAL: ${POLL_INTERVAL:-}
+  POLL_INTERVAL_ACTIVE: ${POLL_INTERVAL_ACTIVE:-}
+  REPORT_ENABLED: ${REPORT_ENABLED:-}
+  REPORT_MODEL: ${REPORT_MODEL:-}
+  STALE_HOURS: ${STALE_HOURS:-}
+  DEFAULT_PRICE_PER_KWH: ${DEFAULT_PRICE_PER_KWH:-}
+  CO2_G_PER_KWH: ${CO2_G_PER_KWH:-}
+  SERVICE_WARN_DAYS: ${SERVICE_WARN_DAYS:-}
+  SERVICE_WARN_KM: ${SERVICE_WARN_KM:-}
+  AIR_GOOD: ${AIR_GOOD:-}
+  AIR_MODERATE: ${AIR_MODERATE:-}
 
 services:
   collector:
@@ -8,11 +24,11 @@ services:
     command: ["python", "-m", "polestar.collect", "--loop"]
     user: "${PUID:-10001}:${PGID:-10001}"
     environment:
+      <<: *config-env
       M2M_ENDPOINT: ${M2M_ENDPOINT:-https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token}
       APP_ID: ${APP_ID:?Set APP_ID in .env or stack environment}
       SECRET: ${SECRET:?Set SECRET in .env or stack environment}
       ACCOUNT_ID: ${ACCOUNT_ID:-}
-      POLESTAR_VIN: ${POLESTAR_VIN:-}
       HEARTBEAT_URL: ${HEARTBEAT_URL:-}
       NOTIFY_URL: ${NOTIFY_URL:-}
       BACKUP_DIR: ${BACKUP_DIR:-/data/backups}
@@ -31,8 +47,8 @@ services:
     image: ghcr.io/lalten/polestar-telemetry:latest
     user: "${PUID:-10001}:${PGID:-10001}"
     environment:
+      <<: *config-env
       BATTERY_KWH: ${BATTERY_KWH:-78}
-      POLESTAR_VIN: ${POLESTAR_VIN:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}          # unset = editing off
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}  # unset = no login page
     volumes:
