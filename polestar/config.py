@@ -6,7 +6,13 @@ import tomllib
 
 DEFAULT_PATH = "config.toml"
 DEFAULTS = {"interval": 300, "interval_active": 60, "radius_m": 150}
-REPORT_DEFAULTS = {"enabled": True, "timezone": "Europe/Paris", "model": "sonnet"}
+REPORT_DEFAULTS = {
+    "enabled": True,
+    "timezone": "Europe/Paris",
+    "provider": None,
+    "model": None,
+    "base_url": None,
+}
 SERVICE_DEFAULTS = {"warn_days": 30, "warn_km": 1500}
 ALERT_DEFAULTS = {"stale_hours": 6}
 AIR_DEFAULTS = {"good": 5, "moderate": 15}   # PM2.5 limits (assumed ug/m3), after the WHO 2021 annual and 24-hour guidelines
@@ -69,7 +75,9 @@ def load(path=None):
         "report": {
             **report,
             "enabled": _env_bool("REPORT_ENABLED", report["enabled"]),
+            "provider": _env_str("REPORT_PROVIDER", report["provider"]),
             "model": _env_str("REPORT_MODEL", report["model"]),
+            "base_url": _env_str("REPORT_BASE_URL", report["base_url"]),
             "timezone": tz,
         },
         "co2_g_per_kwh": _env_float("CO2_G_PER_KWH", raw.get("co2", {}).get("g_per_kwh")),

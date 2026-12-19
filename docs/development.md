@@ -1,7 +1,7 @@
 # Development
 
 ```sh
-mise run test          # the whole suite; no network and no real claude CLI
+mise run test          # the whole suite; no network calls
 POLESTAR_MOCK=1 mise run app    # adds the "Compare (mock)" design tab
 ```
 
@@ -9,7 +9,7 @@ Regenerate the README images from a synthetic database (never real data):
 
 ```sh
 uv run python demo/make_demo_db.py data/demo.db    # also stores a hand-written sample report for the last two weeks
-DB_PATH=data/demo.db CONFIG_PATH=demo/config.toml uv run python -m polestar.report --generate --week <last ISO week>   # optional: a real report instead (needs claude)
+DB_PATH=data/demo.db CONFIG_PATH=demo/config.toml uv run python -m polestar.report --generate --week <last ISO week>   # optional: a real report instead (needs an API key in .env)
 DB_PATH=data/demo.db CONFIG_PATH=demo/config.toml .venv/bin/python -m streamlit run app.py --server.port 8599 &
 uv run --no-project --with playwright python demo/capture.py http://localhost:8599 docs/img   # CHROME=/path/to/chrome if needed
 ```
@@ -31,7 +31,7 @@ See [`AGENTS.md`](../AGENTS.md) for coding rules and [Deployment](deployment.md)
 | `polestar/insights.py` | Real-world range, capacity trend, monthly costs, activity grid |
 | `polestar/charging.py` | The car's charging settings, plug-state and amp-limit checks |
 | `polestar/stats.py` | Period ids and aggregates (week, month, quarter, year) without VIN or coordinates |
-| `polestar/report.py` | Claude reports: prompt, storage, due periods, `claude -p` call |
+| `polestar/report.py` | Period reports: prompt, storage, due periods, API-key provider calls (Anthropic, OpenAI, Gemini, Mistral, xAI) |
 | `polestar/admin.py` | Dashboard and admin passwords: sessions and lockout |
 | `polestar/freshness.py` | Poll freshness check (`--check`), Healthchecks.io heartbeat and ntfy notifications |
 | `polestar/backup.py` | WAL-safe gzipped online SQLite backups with retention pruning and `--stdout` streaming |
@@ -46,7 +46,7 @@ See [`AGENTS.md`](../AGENTS.md) for coding rules and [Deployment](deployment.md)
 | `.github/workflows/ci.yml`, `.github/dependabot.yml` | Lint, tests and a Docker image build with a health check on every push; dependency update PRs |
 | `LICENSE` | MIT |
 | `smoke.py` | Credential and endpoint check |
-| `tests/` | pytest suite (no network, no real `claude`), including a headless dashboard run and the host scripts against fake `docker` and `claude` |
+| `tests/` | pytest suite (no network), including a headless dashboard run and the host scripts against fake `docker` and `curl` |
 
 ## Public demo
 

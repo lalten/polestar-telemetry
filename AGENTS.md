@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Polestar telemetry is a Python app: the collector stores raw API events in SQLite,
-and the Streamlit dashboard and Claude reports derive summaries on read.
+and the Streamlit dashboard and period reports derive summaries on read.
 Start with the [README](README.md) or the [code map](docs/development.md#layout).
 
 ## Working here
@@ -15,7 +15,7 @@ Start with the [README](README.md) or the [code map](docs/development.md#layout)
   `-S` if a signing key is configured.
 - Keep changes small and match existing patterns. After edits to `polestar/` or
   `app.py`, run `uv run pytest -q` (includes a synthetic dashboard run).
-  Tests use no network or real Claude CLI: fake `CLAUDE_BIN` and point `CONFIG_PATH`
+  Tests use no network: mock HTTP with `httpx.MockTransport` and point `CONFIG_PATH`
   at a missing file when testing reports. Report test failures verbatim.
 
 ## Invariants

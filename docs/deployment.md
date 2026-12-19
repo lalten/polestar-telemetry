@@ -94,9 +94,9 @@ History cannot be re-fetched (the API only returns the current state), so back t
 docker compose pull && docker compose up -d
 ```
 
-## Claude reports (optional, Claude Code CLI)
+## Period reports (optional, API-key providers)
 
-Weekly, monthly, quarterly and yearly reports are written by the Claude Code CLI (`claude -p`, your subscription login, no API key), one per calendar period once it ends. Because the container has no `claude` CLI, run [`deploy/report.sh`](../deploy/report.sh) from the host (for example via cron):
+Weekly, monthly, quarterly and yearly reports are written by calling an LLM provider API over HTTPS with an API key from `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `MISTRAL_API_KEY` or `XAI_API_KEY`, plus optional `REPORT_PROVIDER`, `REPORT_MODEL` and `REPORT_BASE_URL` or `[report]` in `/data/config.toml`), one per calendar period once it ends. Run [`deploy/report.sh`](../deploy/report.sh) from the host (for example via cron) to trigger `python -m polestar.report --generate` and `--grade` inside the collector container:
 
 ```sh
 # daily at 08:15 (crontab -e)
@@ -106,11 +106,11 @@ Weekly, monthly, quarterly and yearly reports are written by the Claude Code CLI
 deploy/report.sh 2026-W47
 ```
 
-It uses `docker compose exec -T collector` by default (override with `COMPOSE="podman compose"` and `COLLECTOR_SERVICE=collector`). Only aggregated figures are sent to Claude, never the VIN or coordinates. Each stored report is graded by a second Claude call (the dashboard's All view shows the best of each kind); a failed grading is retried on the next run.
+It uses `docker compose exec -T collector` by default (override with `COMPOSE="podman compose"` and `COLLECTOR_SERVICE=collector`). Only aggregated figures are sent, never the VIN or coordinates. Each stored report is graded by a second model call (the dashboard's All view shows the best of each kind); a failed grading is retried on the next run.
 
 **On a deployed stack, always run `deploy/report.sh`.** `mise run report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
 
-If a run fails (for example, the CLI login expired), the Report tab keeps the previous report and shows a warning with the failed step. The same warning goes to stderr and, if `NOTIFY_URL` is set, to your phone—never database data.
+If a run fails (for example, a missing or revoked API key), the Report tab keeps the previous report and shows a warning with the failed step. The same warning goes to stderr and, if `NOTIFY_URL` is set, to your phone—never database data.
 
 ## Troubleshooting
 
@@ -122,4 +122,4 @@ If a run fails (for example, the CLI login expired), the Report tab keeps the pr
 - **Times one hour off:** set `timezone` in `/data/config.toml` (default `Europe/Paris`).
 - **Empty dashboard on a new install:** wait for the first poll (up to 5 minutes).
 - **"Too many wrong attempts" on login:** five wrong passwords lock every session for a minute; wait and retry.
-- **Report tab shows a failure warning:** check the `deploy/report.sh` output / cron log and re-run it; the usual cause is an expired `claude` login.
+- **Report tab shows a failure warning:** check the `deploy/report.sh` output / cron log and re-run it; the usual cause is a missing, revoked or rate-limited API key.

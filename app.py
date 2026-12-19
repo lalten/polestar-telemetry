@@ -179,7 +179,7 @@ if period_days and not sessions.empty:
 sessions = derive.price_sessions(sessions, location, config.load(), battery, manual=manual_costs(), locations=manual_locations())
 
 MOCK = os.environ.get("POLESTAR_MOCK") == "1"   # design mock-up on synthetic data, never on the server
-REPORT_ON = config.load()["report"]["enabled"]   # [report] enabled = false hides the Claude integration
+REPORT_ON = config.load()["report"]["enabled"]   # [report] enabled = false hides the Report tab
 names = ["Now", "Report", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data"]
 if not REPORT_ON:
     names.remove("Report")
@@ -192,7 +192,7 @@ tab_now, tab_trips, tab_charge, tab_batt, tab_ins, tab_path, tab_air, tab_data =
 with tab_now:
     now_tab()
 
-# ---- Claude reports ------------------------------------------------------
+# ---- period reports ------------------------------------------------------
 REPORT_KIND = {7: "week", 30: "month", 90: "quarter", 365: "year"}   # the Period control picks the kind of report
 ADJ = {"week": "weekly", "month": "monthly", "quarter": "quarterly", "year": "yearly"}
 
@@ -203,8 +203,8 @@ def show_report(rdb, pid, heading=None):
         if heading:               # the All view has no selector naming the period
             st.caption(heading)
         st.markdown(r["markdown"])
-    graded = f" Graded {r['score']}/10 by a second Claude call." if r["score"] is not None else ""
-    st.caption(f"Written by Claude ({r['model']}) on {r['created_at'][:10]} from estimated figures; "
+    graded = f" Graded {r['score']}/10 by a second model call." if r["score"] is not None else ""
+    st.caption(f"Report ({r['model']}) written on {r['created_at'][:10]} from estimated figures; "
                f"only aggregates were sent, no VIN or coordinates.{graded}")
     with st.expander("Numbers behind it"):
         st.json(json.loads(r["stats"]), expanded=1)
@@ -215,7 +215,7 @@ if REPORT_ON:
         kind = REPORT_KIND.get(period_days)
         if period_days == 1:
             st.caption(":material/info: Reports start at 7 days: pick 7 days, 30 days, 90 days or 1 year.")
-        elif kind is None:        # All: the best report of each kind, as graded by Claude (report.best)
+        elif kind is None:        # All: the best graded report of each kind (report.best)
             shown = 0
             for k in stats.KINDS:
                 top = report.best(rdb, k)

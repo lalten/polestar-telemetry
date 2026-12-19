@@ -18,6 +18,16 @@ services:
       BACKUP_DIR: ${BACKUP_DIR:-/data/backups}
       BACKUP_KEEP: ${BACKUP_KEEP:-14}
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      REPORT_ENABLED: ${REPORT_ENABLED:-}
+      REPORT_PROVIDER: ${REPORT_PROVIDER:-}
+      REPORT_MODEL: ${REPORT_MODEL:-}
+      REPORT_BASE_URL: ${REPORT_BASE_URL:-}
     volumes:
       - ${DATA_DIR:-telemetry}:/data
     healthcheck:
@@ -33,6 +43,7 @@ services:
     environment:
       BATTERY_KWH: ${BATTERY_KWH:-78}
       POLESTAR_VIN: ${POLESTAR_VIN:-}
+      REPORT_ENABLED: ${REPORT_ENABLED:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}          # unset = editing off
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}  # unset = no login page
     volumes:

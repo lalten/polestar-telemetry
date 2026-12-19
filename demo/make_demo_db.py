@@ -154,7 +154,7 @@ def build(now):
 
 
 def sample_report(w):
-    """A hand-written stand-in for a Claude report, filled with the period's own (synthetic) figures."""
+    """A hand-written stand-in for an AI report, filled with the period's own (synthetic) figures."""
     d, pd_, c, pc, b = w["driving"], w["previous_period_driving"], w["charging"], w["previous_period_charging"], w["battery"]
     unit = w["kind"]
     delta = d["km"] - pd_["km"]

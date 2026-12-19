@@ -134,11 +134,11 @@ def test_location_can_be_set_and_reset_once_unlocked(app, demo_db):
 
 def test_report_tab_warns_about_a_failed_report_of_the_period_kind(app, demo_db):
     with collect.connect(demo_db) as db:
-        report.record_failure(db, "2026-02", "failed while asking Claude (exit 1)")
+        report.record_failure(db, "2026-02", "failed while generating the report (exit 1)")
     try:
         at = app.run()                                         # default period 30 days: monthly reports
         assert not at.exception
-        assert any("monthly report for February 2026" in w.value and "failed while asking Claude" in w.value for w in at.warning)
+        assert any("monthly report for February 2026" in w.value and "failed while generating the report" in w.value for w in at.warning)
         at.segmented_control(key="period").set_value(7).run()  # a monthly failure is not shown with the weekly reports
         assert not any("February 2026" in w.value for w in at.warning)
     finally:

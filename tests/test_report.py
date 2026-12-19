@@ -1,8 +1,8 @@
 import datetime as dt
 import json
-import stat
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 
 from polestar import costs, report, stats
@@ -10,11 +10,22 @@ from polestar.collect import connect, store
 
 VIN = "TESTVIN0123456789"
 TZ = ZoneInfo("Europe/Paris")
+KEY_VARS = (
+    "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "MISTRAL_API_KEY", "XAI_API_KEY",
+    "REPORT_ENABLED", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL",
+)
 
 
 @pytest.fixture(autouse=True)
 def no_personal_config(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "none.toml"))   # defaults only, never the real config.toml
+    monkeypatch.setattr(report, "load_dotenv", lambda: None)
+    for var in KEY_VARS:
+        monkeypatch.delenv(var, raising=False)
+
+
+def _mock_http(handler):
+    return httpx.Client(transport=httpx.MockTransport(handler))
 
 
 def epoch(day, hour, minute=0):
@@ -86,10 +97,10 @@ def test_month_and_quarter_stats(db):
 
 def test_reports_are_listed_by_kind_and_due_skips_stored_ones(db):
     for pid in ("2026-W20", "2026-W19", "2026-05", "2026-Q2"):
-        report.store(db, pid, "## x", {}, "sonnet")
+        report.store(db, pid, "## x", {}, "anthropic/claude-sonnet-4-6")
     assert [r["week"] for r in report.list_reports(db, "week")] == ["2026-W20", "2026-W19"]
     assert [r["week"] for r in report.list_reports(db, "month")] == ["2026-05"]
-    report.record_failure(db, "2026-06", "failed while asking Claude")
+    report.record_failure(db, "2026-06", "failed while generating the report")
     assert report.latest_failure(db, "week") is None and report.latest_failure(db, "month")["week"] == "2026-06"
     assert report.due(db, dt.datetime(2026, 7, 2, 9)) == []   # Q2 is stored; W26, June and 2025 have no data
 
@@ -113,11 +124,11 @@ def test_weekly_stats_use_a_manual_cost(db):
 
 def test_failure_is_recorded_shown_until_a_report_exists_and_then_cleared(db):
     assert report.latest_failure(db) is None
-    report.record_failure(db, "2026-W21", "failed while asking Claude (exit 1)")
+    report.record_failure(db, "2026-W21", "failed while generating the report (exit 1)")
     report.record_failure(db, "2026-W21", "failed while storing the report (exit 1)")     # a later run replaces it
     got = report.latest_failure(db)
     assert got["week"] == "2026-W21" and "storing" in got["error"] and got["failed_at"].endswith("+00:00")
-    report.store(db, "2026-W21", "## ok", {"week": "2026-W21"}, "sonnet")
+    report.store(db, "2026-W21", "## ok", {"week": "2026-W21"}, "anthropic/claude-sonnet-4-6")
     assert report.latest_failure(db) is None
     assert db.execute("SELECT COUNT(*) FROM report_failures").fetchone()[0] == 0
 
@@ -139,44 +150,206 @@ def test_cli_failed_reads_the_reason_from_stdin(db, tmp_path, monkeypatch):
     import sys
     monkeypatch.setattr(report, "DB_PATH", str(tmp_path / "t.db"))
     monkeypatch.setattr(sys, "argv", ["report", "--failed", "2026-W22"])
-    monkeypatch.setattr(sys, "stdin", io.StringIO("failed while asking Claude (exit 1)"))
+    monkeypatch.setattr(sys, "stdin", io.StringIO("failed while generating the report (exit 1)"))
     report.main()
     assert report.latest_failure(db)["week"] == "2026-W22"
 
 
 def test_report_store_roundtrip(db):
     assert not report.exists(db, "2026-W20")
-    report.store(db, "2026-W20", "## Hi\n- a\n", {"week": "2026-W20"}, "sonnet")
+    report.store(db, "2026-W20", "## Hi\n- a\n", {"week": "2026-W20"}, "anthropic/claude-sonnet-4-6")
     assert report.exists(db, "2026-W20")
     assert report.list_weeks(db)[0]["week"] == "2026-W20"
     got = report.get(db, "2026-W20")
-    assert got["markdown"].startswith("## Hi") and got["model"] == "sonnet"
+    assert got["markdown"].startswith("## Hi") and got["model"] == "anthropic/claude-sonnet-4-6"
 
 
-def test_generate_with_fake_cli(db, tmp_path, monkeypatch):
-    prompt_log = tmp_path / "prompt.txt"
-    fake = tmp_path / "fake_claude.sh"
-    fake.write_text(f'#!/bin/sh\ncat > "{prompt_log}"\nprintf "## Fake week\\n- ok\\n"\n')
-    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setenv("CLAUDE_BIN", str(fake))
-    md = report.generate(db, "2026-W20")
-    assert md.startswith("## Fake week")
-    assert '"period_id": "2026-W20"' in prompt_log.read_text() and VIN not in prompt_log.read_text()
-    assert report.get(db, "2026-W20")["model"] == "sonnet"
-    # second call without force reuses the stored report (the fake would otherwise be re-run)
-    prompt_log.unlink()
-    report.generate(db, "2026-W20")
-    assert not prompt_log.exists()
+@pytest.mark.parametrize(
+    "provider,env_var,expected_url,auth_header,expected_auth,resp_json,expected_model",
+    [
+        (
+            "anthropic",
+            "ANTHROPIC_API_KEY",
+            "https://api.anthropic.com/v1/messages",
+            "x-api-key",
+            "sk-ant-test",
+            {"content": [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "## Fake week\n- ok"}]},
+            "claude-sonnet-4-6",
+        ),
+        (
+            "openai",
+            "OPENAI_API_KEY",
+            "https://api.openai.com/v1/chat/completions",
+            "authorization",
+            "Bearer sk-oai-test",
+            {"choices": [{"message": {"content": "## Fake week\n- ok"}}]},
+            "gpt-5-mini",
+        ),
+        (
+            "gemini",
+            "GEMINI_API_KEY",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            "x-goog-api-key",
+            "gem-test",
+            {"candidates": [{"content": {"parts": [{"thought": True, "text": "internal"}, {"text": "## Fake week\n- ok"}]}}]},
+            "gemini-2.5-flash",
+        ),
+        (
+            "mistral",
+            "MISTRAL_API_KEY",
+            "https://api.mistral.ai/v1/chat/completions",
+            "authorization",
+            "Bearer mis-test",
+            {"choices": [{"message": {"content": [{"type": "text", "text": "## Fake week\n- ok"}]}}]},
+            "mistral-large-latest",
+        ),
+        (
+            "xai",
+            "XAI_API_KEY",
+            "https://api.x.ai/v1/chat/completions",
+            "authorization",
+            "Bearer xai-test",
+            {"choices": [{"message": {"content": "## Fake week\n- ok"}}]},
+            "grok-3",
+        ),
+    ],
+)
+def test_generate_each_provider(db, monkeypatch, provider, env_var, expected_url, auth_header, expected_auth, resp_json, expected_model):
+    monkeypatch.setenv(env_var, expected_auth.removeprefix("Bearer "))
+    calls = []
+
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(200, json=resp_json)
+
+    http = _mock_http(handler)
+    md = report.generate(db, "2026-W20", http=http)
+    assert md == "## Fake week\n- ok"
+    assert len(calls) == 1
+    req = calls[0]
+    assert str(req.url) == expected_url
+    assert req.url.query == b""
+    assert req.headers[auth_header] == expected_auth
+    body = json.loads(req.content)
+    prompt_text = (
+        body["messages"][0]["content"]
+        if provider != "gemini"
+        else body["contents"][0]["parts"][0]["text"]
+    )
+    assert '"period_id": "2026-W20"' in prompt_text
+    assert VIN not in prompt_text and "50.1234" not in prompt_text and "3.5678" not in prompt_text
+    if provider == "anthropic":
+        assert req.headers["anthropic-version"] == report.ANTHROPIC_VERSION
+        assert body["model"] == expected_model and body["max_tokens"] == 2048
+    elif provider == "gemini":
+        assert "max_tokens" not in body
+    else:
+        assert body["model"] == expected_model and "max_tokens" not in body
+    assert report.get(db, "2026-W20")["model"] == f"{provider}/{expected_model}"
+
+    # second call without force reuses the stored report without calling HTTP
+    md2 = report.generate(db, "2026-W20", http=http)
+    assert md2 == md and len(calls) == 1
+    # force=True regenerates
+    report.generate(db, "2026-W20", force=True, http=http)
+    assert len(calls) == 2
 
 
-def test_cli_failure_is_reported(db, tmp_path, monkeypatch):
-    bad = tmp_path / "bad.sh"
-    bad.write_text("#!/bin/sh\nexit 3\n")
-    bad.chmod(bad.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setenv("CLAUDE_BIN", str(bad))
-    with pytest.raises(RuntimeError):
-        report.generate(db, "2026-W20")
+def test_gemini_accepts_google_api_key(monkeypatch):
+    monkeypatch.setenv("GOOGLE_API_KEY", "goog-test")
+    prov, mod, key, url = report.resolve_provider()
+    assert (prov, mod, key, url) == ("gemini", "gemini-2.5-flash", "goog-test", None)
+
+
+def test_custom_base_url_override(db, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-proxy")
+    calls = []
+
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "## Proxy report"}}]})
+
+    md = report.generate(db, "2026-W20", model="my-model", base_url="https://proxy.example/v1/", http=_mock_http(handler))
+    assert md == "## Proxy report"
+    assert str(calls[0].url) == "https://proxy.example/v1/chat/completions"
+    assert json.loads(calls[0].content)["model"] == "my-model"
+    assert report.get(db, "2026-W20")["model"] == "openai/my-model"
+
+
+def test_resolve_provider_errors_and_explicit_selection(monkeypatch):
+    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
+        report.resolve_provider()
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-1")
+    monkeypatch.setenv("OPENAI_API_KEY", "oai-1")
+    with pytest.raises(RuntimeError, match="multiple report API keys"):
+        report.resolve_provider()
+
+    assert report.resolve_provider(provider="openai")[:3] == ("openai", "gpt-5-mini", "oai-1")
+
+    with pytest.raises(RuntimeError, match="unknown report provider"):
+        report.resolve_provider(provider="nonexistent")
+
+    with pytest.raises(RuntimeError, match="MISTRAL_API_KEY is not set"):
+        report.resolve_provider(provider="mistral")
+
+
+def test_retries_on_429_and_503(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(report.time, "sleep", sleeps.append)
+    responses = iter([
+        httpx.Response(429, headers={"Retry-After": "999"}, json={"error": {"message": "slow down"}}),
+        httpx.Response(503, json={"error": {"message": "unavailable"}}),
+        httpx.Response(200, json={"choices": [{"message": {"content": "## After retry"}}]}),
+    ])
+    http = _mock_http(lambda req: next(responses))
+    out = report.call_llm("hi", "openai", "gpt-5-mini", "secret-key", http=http)
+    assert out == "## After retry"
+    assert sleeps == [60, 2]
+
+
+def test_http_error_and_empty_response_raise_without_leaking_key(db, monkeypatch):
+    secret = "sk-super-secret-value"
+    monkeypatch.setenv("OPENAI_API_KEY", secret)
+    bad = _mock_http(lambda req: httpx.Response(401, json={"error": {"message": f"bad key {secret}".replace(secret, "invalid")}}))
+    with pytest.raises(RuntimeError, match="HTTP 401") as exc_info:
+        report.generate(db, "2026-W20", http=bad)
+    assert secret not in str(exc_info.value)
     assert not report.exists(db, "2026-W20")
+
+    empty = _mock_http(lambda req: httpx.Response(200, json={"choices": [{"message": {"content": "   "}}]}))
+    with pytest.raises(RuntimeError, match="empty response") as exc_info2:
+        report.generate(db, "2026-W20", http=empty)
+    assert secret not in str(exc_info2.value)
+    assert not report.exists(db, "2026-W20")
+
+
+def test_grade_calls_provider_and_stores_score(db, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    report.store(db, "2026-W20", "## Good week\n- 30 km driven", {"driving": {"trips": 1}}, "anthropic/claude-sonnet-4-6")
+    calls = []
+
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(200, json={"content": [{"type": "text", "text": '{"score": 8, "reason": "Sharp and accurate."}'}]})
+
+    score, reason = report.grade(db, "2026-W20", http=_mock_http(handler))
+    assert (score, reason) == (8, "Sharp and accurate.")
+    assert "## Good week" in json.loads(calls[0].content)["messages"][0]["content"]
+    got = report.get(db, "2026-W20")
+    assert got["score"] == 8 and got["score_note"] == "Sharp and accurate."
+
+
+def test_cli_check(monkeypatch, capsys):
+    import sys
+    monkeypatch.setattr(sys, "argv", ["report", "--check"])
+    with pytest.raises(SystemExit) as exc_info:
+        report.main()
+    assert "no report API key found" in str(exc_info.value)
+
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    report.main()
+    assert capsys.readouterr().out.strip() == "gemini/gemini-2.5-flash"
 
 
 def test_parse_grade_reads_clamps_and_rejects():
@@ -244,7 +417,7 @@ def test_best_picks_the_highest_grade_with_data(db):
     full = {"driving": {"trips": 3}, "charging": {"sessions": 1}}
     empty = {"driving": {"trips": 0}, "charging": {"sessions": 0}}
     for pid, st_ in (("2026-W18", full), ("2026-W19", full), ("2026-W20", full), ("2026-W21", empty)):
-        report.store(db, pid, "## x", st_, "sonnet")
+        report.store(db, pid, "## x", st_, "anthropic/claude-sonnet-4-6")
     assert report.best(db, "week") == {"week": "2026-W21", "score": None, "score_note": None}   # nothing graded: latest
     report.store_grade(db, "2026-W18", 8, "Good")
     report.store_grade(db, "2026-W19", 6, "Fine")
