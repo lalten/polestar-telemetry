@@ -8,7 +8,7 @@ import streamlit as st
 import streamlit.testing.v1.local_script_runner as lsr
 from streamlit.testing.v1 import AppTest
 
-from polestar import auth, collect, costs, derive, path, report
+from polestar import auth, collect, costs, derive, path, report, settings
 from tests import synthetic_db
 
 
@@ -79,15 +79,19 @@ def test_report_tab_is_hidden_when_the_integration_is_disabled(app, tmp_path, mo
         "Air",
         "Data",
         "Users",
+        "Settings",
     ]
 
 
-def test_battery_capacity_is_per_session_not_a_module_global(app):
+def test_battery_capacity_persists_in_settings_not_a_module_global(app, demo_db):
     default = derive.BATTERY_KWH
     at = app.run()
-    at.sidebar.number_input(key="battery_kwh").set_value(60.0).run()
+    at.number_input(key="set_battery_kwh").set_value(60.0)
+    next(b for b in at.button if b.label == "Save general").click().run()
     assert not at.exception
     assert derive.BATTERY_KWH == default
+    with collect.connect(demo_db) as db:
+        assert settings.load_overrides(db)["battery_kwh"] == 60.0
 
 
 def test_unconfigured_oidc_blocks_dashboard(app, monkeypatch):
@@ -289,7 +293,7 @@ def test_users_tab_invite_promote_demote_and_remove(app, demo_db):
     try:
         at = app.run()
         assert not at.exception
-        assert [t.label for t in at.tabs][-1] == "Users"
+        assert [t.label for t in at.tabs][-2:] == ["Users", "Settings"]
         assert any("owner@example.com · you" in m.value for m in at.markdown)
         assert not [b for b in at.button if b.label == "Remove"]
 

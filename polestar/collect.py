@@ -86,6 +86,12 @@ CREATE TABLE IF NOT EXISTS users (
     is_admin INTEGER NOT NULL DEFAULT 0,
     added_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,           -- UI-editable setting key (e.g. "timezone", "poll.interval")
+    value TEXT NOT NULL,            -- JSON-encoded value
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -240,6 +246,8 @@ def run(client, db, interval=None, interval_active=None, once=False):
     streak = 0
     while True:
         cfg = config.load()  # re-read each cycle so edits apply without a restart
+        if hasattr(client, "sync_config"):
+            client.sync_config(cfg["polestar"])
         idle = interval or cfg["interval"]
         active = interval_active or cfg["interval_active"]
         stamp = datetime.now(UTC).strftime("%H:%M:%S")
@@ -313,7 +321,14 @@ def main():
     ap.add_argument("--interval-active", type=int, help="seconds while driving or DC charging (overrides config.toml)")
     args = ap.parse_args()
 
-    run(PolestarClient(), connect(), interval=args.interval, interval_active=args.interval_active, once=args.once)
+    client = PolestarClient(allow_unconfigured=True) if args.loop else PolestarClient()
+    run(
+        client,
+        connect(),
+        interval=args.interval,
+        interval_active=args.interval_active,
+        once=args.once,
+    )
 
 
 if __name__ == "__main__":

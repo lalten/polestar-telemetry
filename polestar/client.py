@@ -70,13 +70,28 @@ DEFAULT_ENDPOINT = config.DEFAULT_M2M_ENDPOINT
 
 
 class PolestarClient:
-    def __init__(self, base_url=None, client_id=None, secret=None, http=None, account_id=None, cfg=None):
+    def __init__(
+        self,
+        base_url=None,
+        client_id=None,
+        secret=None,
+        http=None,
+        account_id=None,
+        cfg=None,
+        allow_unconfigured=False,
+    ):
         load_dotenv()
         pcfg = (cfg if cfg is not None else config.load())["polestar"]
+        self._explicit = {
+            "base_url": base_url,
+            "client_id": client_id,
+            "secret": secret,
+            "account_id": account_id,
+        }
         self.base = (base_url or pcfg["m2m_endpoint"] or DEFAULT_ENDPOINT).rstrip("/").removesuffix("/token")
         self.client_id = client_id or pcfg["app_id"]
         self.secret = secret or pcfg["secret"]
-        if not self.client_id or not self.secret:
+        if not allow_unconfigured and (not self.client_id or not self.secret):
             raise ValueError(
                 "missing Polestar API credentials: set POLESTAR_APP_ID and POLESTAR_SECRET "
                 "(or [polestar] app_id and secret in config.toml)"
@@ -87,6 +102,36 @@ class PolestarClient:
         self._expires = 0.0
         self._vehicles = None
         self._vehicles_expires = 0.0
+
+    @property
+    def configured(self):
+        """True when both client_id and secret are present."""
+        return bool(self.client_id and self.secret)
+
+    def sync_config(self, pcfg):
+        """Refresh credentials/endpoint from config; clears cached token and vehicles on change."""
+        new_base = (
+            (self._explicit["base_url"] or pcfg["m2m_endpoint"] or DEFAULT_ENDPOINT).rstrip("/").removesuffix("/token")
+        )
+        new_client_id = self._explicit["client_id"] or pcfg["app_id"]
+        new_secret = self._explicit["secret"] or pcfg["secret"]
+        new_account_id = self._explicit["account_id"] or pcfg["account_id"] or new_client_id
+        if (new_base, new_client_id, new_secret, new_account_id) != (
+            self.base,
+            self.client_id,
+            self.secret,
+            self.account_id,
+        ):
+            self.base = new_base
+            self.client_id = new_client_id
+            self.secret = new_secret
+            self.account_id = new_account_id
+            self._token = None
+            self._expires = 0.0
+            self._vehicles = None
+            self._vehicles_expires = 0.0
+            return True
+        return False
 
     def _auth(self):
         if self._token and time.time() < self._expires - 60:
