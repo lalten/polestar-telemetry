@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
-# Write the Claude reports on the host: stats and storage run inside the collector container, the Claude Code CLI
-# (subscription login) runs here, because the container has no CLI.
+# Write the Claude reports on the host: stats and storage run inside the collector container via Docker Compose,
+# and the Claude Code CLI (subscription login) runs here, because the container has no CLI.
 # Usage: report.sh [PERIOD-ID]   (2026-W47, 2026-11, 2026-Q4 or 2026; default: every last full week, month,
 #                                 quarter and year that has no report yet; FORCE=1 replaces an existing report)
-# A daily timer runs it, so missed periods are caught up. Each failure is recorded (shown on the dashboard's
-# Report tab) and notified, see notify.sh; the other periods still run, and the script exits non-zero at the end.
-# Each stored report is then graded by a second Claude call (the dashboard's All view shows the best of each kind);
-# a grading failure is only logged, and the next run retries every report that has no grade yet.
+# Env: COMPOSE="docker compose" (or "podman compose"), COLLECTOR_SERVICE=collector, CLAUDE_BIN=claude, NOTIFY_URL=...
+# Each failure is recorded (shown on the dashboard's Report tab) and notified, see notify.sh; the other periods
+# still run, and the script exits non-zero at the end. Each stored report is then graded by a second Claude call
+# (the dashboard's All view shows the best of each kind); a grading failure is only logged and retried next run.
 set -uo pipefail
 export PATH="$HOME/.local/bin:$PATH"
-. "$(dirname "$0")/notify.sh"
-C="${COLLECTOR:-polestar-telemetry_collector_1}"
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+. "$REPO_DIR/deploy/notify.sh"
+read -ra COMPOSE_CMD <<< "${COMPOSE:-docker compose}"
+SERVICE="${COLLECTOR_SERVICE:-collector}"
 CLAUDE="${CLAUDE_BIN:-claude}"
-in_c() { podman exec "$C" python "$@"; }
+in_c() { (cd "$REPO_DIR" && "${COMPOSE_CMD[@]}" exec -T "$SERVICE" python "$@") </dev/null; }
+in_c_in() { (cd "$REPO_DIR" && "${COMPOSE_CMD[@]}" exec -T "$SERVICE" python "$@"); }
 
 fail() {   # fail ID WHY: record and notify, never data
-  [ -z "$1" ] || printf '%s' "$2" | podman exec -i "$C" python -m polestar.report --failed "$1" >/dev/null 2>&1 || true
+  [ -z "$1" ] || printf '%s' "$2" | in_c_in -m polestar.report --failed "$1" >/dev/null 2>&1 || true
   notify "Polestar report failed" "${1:-reports}: $2"
 }
 
@@ -27,7 +30,7 @@ ask() {    # ask: the prompt on stdin, Claude's text answer on stdout, from a ne
 grade() {  # grade ID: score the stored report; never fails the run
   local id="$1" answer
   answer="$(in_c -m polestar.report --judge-prompt "$id" | ask)" && [ -n "$answer" ] \
-    && printf '%s' "$answer" | podman exec -i "$C" python -m polestar.report --store-grade "$id" \
+    && printf '%s' "$answer" | in_c_in -m polestar.report --store-grade "$id" \
     || echo "warning: could not grade $id (retried on the next run)" >&2
 }
 
@@ -39,7 +42,7 @@ one() {    # one ID: write and store the report for that period; returns non-zer
   prompt="$(in_c -m polestar.report --prompt "$id")" || { fail "$id" "failed while reading the stats"; return 1; }
   out="$(printf '%s' "$prompt" | ask)" || { fail "$id" "failed while asking Claude (is the CLI logged in?)"; return 1; }
   [ -n "$out" ] || { fail "$id" "failed while reading Claude's answer (it was empty)"; return 1; }
-  printf '%s' "$out" | podman exec -i "$C" python -m polestar.report --store "$id" --model "$MODEL" \
+  printf '%s' "$out" | in_c_in -m polestar.report --store "$id" --model "$MODEL" \
     || { fail "$id" "failed while storing the report"; return 1; }
   grade "$id"
 }
