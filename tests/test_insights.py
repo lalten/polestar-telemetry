@@ -76,3 +76,13 @@ def test_activity_grid_dst_transitions():
     rows = {(str(r.date), r.hour, r.state): r.minutes for r in g.itertuples()}
     assert rows == {("2026-03-29", 1, "Driving"): 30, ("2026-03-29", 3, "Driving"): 60, ("2026-03-29", 4, "Driving"): 15,
                     ("2026-10-25", 2, "Driving"): 45}
+
+
+def test_activity_grid_carries_the_full_span_of_each_drive():
+    t = lambda s: pd.Timestamp(s, tz="UTC")
+    seg = pd.DataFrame({"start": [t("2026-05-12 10:15"), t("2026-05-12 13:00")],
+                        "end": [t("2026-05-12 12:30"), t("2026-05-12 13:25")], "state": ["Driving", "Charging"]})
+    g = insights.activity_grid(seg, "UTC")
+    assert g["minutes"].tolist() == [45, 60, 30, 25]
+    assert g["span_minutes"].tolist() == [135, 135, 135, 25]
+    assert g.loc[0, "span_start"] == t("2026-05-12 10:15") and g.loc[0, "span_end"] == t("2026-05-12 12:30")

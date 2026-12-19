@@ -69,3 +69,20 @@ def test_air_bands_handles_nan_top(cfg):
     ceil = cfg["air"]["moderate"] * 1.2
     assert list(fig.layout.yaxis.range) == [0, ceil]
     assert fig.layout.shapes[-1].y1 == ceil
+
+
+def test_activity_grid_chart_tooltip_names_the_hour_and_the_full_trip():
+    d, tz = pd.Timestamp("2026-12-10").date(), "UTC"
+    grid = pd.DataFrame({
+        "date": [d, d, d], "hour": [13, 14, 18], "state": ["Driving", "Driving", "Charging"],
+        "minutes": [60.0, 35.0, 40.0], "span_minutes": [135.0, 135.0, 40.0],
+        "span_start": [pd.Timestamp("2026-12-10 12:20", tz=tz)] * 2 + [pd.Timestamp("2026-12-10 18:05", tz=tz)],
+        "span_end": [pd.Timestamp("2026-12-10 14:35", tz=tz)] * 2 + [pd.Timestamp("2026-12-10 18:45", tz=tz)]})
+    drive, charge = views.activity_grid_chart(grid, "2026-12-10", "2026-12-10").data[:2]
+    assert drive.hovertemplate == "%{customdata}<extra></extra>"
+    assert drive.customdata[0][13] == "Thu 10 Dec, 13:00–14:00<br>60 min driving in this hour<br>Trip: 2 h 15 min (12:20–14:35)"
+    assert drive.customdata[0][14].endswith("35 min driving in this hour<br>Trip: 2 h 15 min (12:20–14:35)")
+    assert charge.customdata[0][18] == "Thu 10 Dec, 18:00–19:00<br>40 min charging in this hour"   # fits in one hour: no span line
+
+    bare = views.activity_grid_chart(grid[["date", "hour", "state", "minutes"]], "2026-12-10", "2026-12-10")
+    assert bare.data[0].customdata[0][13] == "Thu 10 Dec, 13:00–14:00<br>60 min driving in this hour"

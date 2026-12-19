@@ -626,7 +626,7 @@ with tab_ins:
     window = now_local - pd.Timedelta(days=min(period_days or 14, 14))
     seg = insights.state_segments(data["availability"], derive.charge_sessions(battery, battery_kwh()), pd.Timestamp.now(tz=LOCAL_TZ))
     if not seg.empty:
-        seg = seg[seg["end"] >= window].assign(start=lambda d: d["start"].clip(lower=window))
+        seg = seg[seg["end"] >= window]     # not clipped: the tooltip shows a drive's full length
     if seg.empty:
         empty("No state changes in the last 14 days.", ":material/timeline:")
     else:

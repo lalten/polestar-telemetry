@@ -110,9 +110,18 @@ def soc_gauge(soc):
     return theme.style(fig, 200).update_layout(margin=dict(l=30, r=36, t=10, b=0))
 
 
+def _fmt_duration(minutes):
+    total = round(minutes)
+    if total >= 60:
+        h, m = divmod(total, 60)
+        return f"{h} h {m:02d} min" if m else f"{h} h"
+    return f"{total} min"
+
+
 def activity_grid_chart(grid, first, last):
     """One row per local day from `first` to `last`, one column per hour; a cell is coloured only when the car was
-    driven or charging in that hour (parked leaves it blank)."""
+    driven or charging in that hour (parked leaves it blank). The tooltip gives the minutes within that hour and,
+    when the drive or charge runs longer, its full length."""
     p = theme.palette()
     floor = 0.6 if theme.is_dark() else 0.45     # the faintest step stays visible on the dark surface
     days = [d.date() for d in pd.date_range(first, last)]
@@ -120,13 +129,24 @@ def activity_grid_chart(grid, first, last):
     for state, colour in (("Driving", p["series"]), ("Charging", p["good"])):
         g = grid[grid["state"] == state]
         z = [[None] * 24 for _ in days]
+        tip = [[""] * 24 for _ in days]
+        noun = "Trip" if state == "Driving" else "Session"
         for _, r in g.iterrows():
-            if r["date"] in days:
-                z[days.index(r["date"])][int(r["hour"])] = r["minutes"]
+            if r["date"] not in days:
+                continue
+            row, h = days.index(r["date"]), int(r["hour"])
+            z[row][h] = r["minutes"]
+            lines = [f"{r['date']:%a %d %b}, {h:02d}:00–{(h + 1) % 24:02d}:00",
+                     f"{r['minutes']:.0f} min {state.lower()} in this hour"]
+            span = r.get("span_minutes")
+            if pd.notna(span) and span > r["minutes"] + 0.5:
+                times = f" ({r['span_start']:%H:%M}–{r['span_end']:%H:%M})" if pd.notna(r.get("span_start")) else ""
+                lines.append(f"{noun}: {_fmt_duration(span)}{times}")
+            tip[row][h] = "<br>".join(lines)
         fig.add_trace(go.Heatmap(
             z=z, x=list(range(24)), y=[f"{d:%a %d %b}" for d in days], name=state, showscale=False, xgap=1, ygap=2,
             zmin=0, zmax=60, colorscale=[[0, rgba(colour, floor)], [1, colour]], hoverongaps=False,
-            hovertemplate="%{y}, %{x}:00<br>%{z:.0f} min " + state.lower() + "<extra></extra>"))
+            customdata=tip, hovertemplate="%{customdata}<extra></extra>"))
     for state, colour in (("Driving", p["series"]), ("Charging", p["good"])):
         # heatmaps have no legend entry of their own: an empty square marker names the colour
         fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=state, showlegend=True,

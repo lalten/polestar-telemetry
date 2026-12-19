@@ -84,23 +84,29 @@ def state_segments(availability, sessions, now):
 
 
 def activity_grid(segments, tz):
-    """Minutes of Driving and Charging per local date and hour: columns date, hour, state, minutes.
+    """Minutes of Driving and Charging per local date and hour.
 
-    Parked time is left out, so a parked car leaves no cell. An hour with both states keeps the one with more minutes."""
-    cols = ["date", "hour", "state", "minutes"]
+    Columns: date, hour, state, minutes, span_minutes, span_start, span_end.
+    Parked time is left out, so a parked car leaves no cell. An hour with both states keeps the one with more minutes;
+    span_* describe the longest drive or charge that touches the cell, so a tooltip can show its full length."""
+    cols = ["date", "hour", "state", "minutes", "span_minutes", "span_start", "span_end"]
     rows = []
     for _, s in segments[segments["state"] != "Parked"].iterrows():
         # floor and step in UTC so DST fall-back hours never hit ambiguous local timestamps
         start, end = s["start"].tz_convert("UTC"), s["end"].tz_convert("UTC")
+        span = (end - start).total_seconds() / 60
         cur = start.floor("h")
         while cur < end:
             nxt = cur + pd.Timedelta(hours=1)
             minutes = (min(end, nxt) - max(start, cur)).total_seconds() / 60
             if minutes > 0:
                 local = cur.tz_convert(tz)
-                rows.append((local.date(), local.hour, s["state"], minutes))
+                rows.append((local.date(), local.hour, s["state"], minutes, span, start.tz_convert(tz), end.tz_convert(tz)))
             cur = nxt
     if not rows:
         return pd.DataFrame(columns=cols)
-    df = pd.DataFrame(rows, columns=cols).groupby(["date", "hour", "state"], as_index=False)["minutes"].sum()
-    return df.sort_values("minutes", ascending=False).drop_duplicates(["date", "hour"]).sort_values(["date", "hour"]).reset_index(drop=True)
+    raw = pd.DataFrame(rows, columns=cols)
+    key = ["date", "hour", "state"]
+    longest = raw.sort_values("span_minutes", ascending=False).drop_duplicates(key)
+    df = raw.groupby(key, as_index=False)["minutes"].sum().merge(longest.drop(columns="minutes"), on=key)
+    return df.sort_values("minutes", ascending=False).drop_duplicates(["date", "hour"]).sort_values(["date", "hour"]).reset_index(drop=True)[cols]
