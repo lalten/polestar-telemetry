@@ -2,6 +2,8 @@
 
 ```sh
 uv run pytest          # the whole suite; no network calls
+prek install           # install git hooks (ruff + basic checks)
+prek run --all-files   # run all hooks manually
 ```
 
 See [`AGENTS.md`](../AGENTS.md) for coding rules and [Deployment](deployment.md) for the server workflow.
