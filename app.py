@@ -256,7 +256,7 @@ with tab_trips:
         c[1].metric("Distance", f"{trip_table['km'].sum():.0f} km", border=True)
         kwh100 = derive.avg_consumption(trip_table)
         c[2].metric("Avg consumption (est.)", f"{kwh100:.1f} kWh/100 km" if pd.notna(kwh100) else "—", border=True,
-                    help="From the SoC drop over trips with a battery reading at both ends." )
+                    help="From the SoC drop over trips with separate battery readings at both ends, excluding short trips, multi-hour gaps and trips with charging in between.")
         with closing(connect(DB_PATH)) as ldb:      # place names for the tooltip, as on the Path tab
             positions, _, _ = path.label_positions(location, config.load(), place_labels.load(ldb))
         legs = trip_table.sort_values("start").reset_index(drop=True)
@@ -267,10 +267,11 @@ with tab_trips:
             fig = line_chart(eff, "start", "kwh_per_100km", "Consumption per trip (estimated from SoC)", "kWh/100 km",
                              mode="markers")                       # independent trips: dots, not a line
             top = eff["kwh_per_100km"].quantile(0.98) * 1.15       # one odd short trip must not flatten the rest
-            if eff["kwh_per_100km"].max() > top:
-                fig.update_yaxes(range=[0, top])
+            if top > 0 and eff["kwh_per_100km"].max() > top:
+                low = min(0.0, float(eff["kwh_per_100km"].min()) * 1.15)
+                fig.update_yaxes(range=[low, top])
             st.plotly_chart(fig.update_xaxes(range=xrange) if xrange else fig, width="stretch")   # lines up with the bars
-            if eff["kwh_per_100km"].max() > top:
+            if top > 0 and eff["kwh_per_100km"].max() > top:
                 st.caption(f"{int((eff['kwh_per_100km'] > top).sum())} trip(s) above {top:.0f} kWh/100 km are off the "
                            "chart (short trips where a 1 % SoC step is a large share); they are in the table.")
         with st.expander("Table"):
