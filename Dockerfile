@@ -16,7 +16,7 @@ COPY static ./static
 COPY polestar ./polestar
 COPY app.py ./
 
-USER app
+USER 10001:10001
 EXPOSE 8501
 
 # default: dashboard; the collector service overrides the command

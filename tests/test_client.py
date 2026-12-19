@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import format_datetime
 
 import httpx
@@ -99,8 +99,8 @@ def test_parse_retry_after():
     assert parse_retry_after(" 0 ") == 0.0
     assert parse_retry_after("120") == 120.0
     now = 1_700_000_000.0
-    future = format_datetime(datetime.fromtimestamp(now + 45, tz=timezone.utc), usegmt=True)
-    past = format_datetime(datetime.fromtimestamp(now - 30, tz=timezone.utc), usegmt=True)
+    future = format_datetime(datetime.fromtimestamp(now + 45, tz=UTC), usegmt=True)
+    past = format_datetime(datetime.fromtimestamp(now - 30, tz=UTC), usegmt=True)
     assert parse_retry_after(future, now=now) == pytest.approx(45.0, abs=1.0)
     assert parse_retry_after(past, now=now) == 0.0
     for bad in (None, "", "   ", "-5", "nan", "inf", "not-a-date"):

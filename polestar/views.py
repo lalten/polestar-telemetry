@@ -86,14 +86,14 @@ def distance_chart(trips, xrange=None, height=300):
         for d, r in per_day.iterrows()
     }
     fig = go.Figure()
-    for n, seg in t.groupby("n"):  # the n-th trip of each day: Plotly stacks traces that share an x
+    for _n, seg in t.groupby("n"):  # the n-th trip of each day: Plotly stacks traces that share an x
         fig.add_trace(
             go.Bar(
                 x=seg["day"] + pd.Timedelta(hours=12),
                 y=seg["km"],
                 width=43_200_000,
                 marker=dict(color=p["series"], line=dict(width=1, color=p["surface"])),
-                customdata=list(zip(seg["day"].map(head), seg.apply(trip_line, axis=1))),
+                customdata=list(zip(seg["day"].map(head), seg.apply(trip_line, axis=1), strict=True)),
                 hovertemplate="%{customdata[0]}<br>%{customdata[1]}<extra></extra>",
             )
         )

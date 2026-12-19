@@ -79,7 +79,7 @@ def _driving_windows(availability):
     cannot bridge across days. A drive still in progress has no end yet and is left out."""
     a = availability_states(availability)
     wins, start = [], None
-    for t, state in zip(a["time"], a["state"]):
+    for t, state in zip(a["time"], a["state"], strict=True):
         if state == "Driving" and start is None:
             start = t
         elif state != "Driving" and start is not None:
@@ -130,7 +130,7 @@ def _trips_from_odometer(odometer):
 def _has_charging_between(charge_times, starts, ends):
     """True for each (start, end) pair that encloses any timestamp in sorted `charge_times`."""
     out = []
-    for s, e in zip(starts, ends):
+    for s, e in zip(starts, ends, strict=True):
         if pd.isna(s) or pd.isna(e) or e < s:
             out.append(False)
             continue
@@ -324,15 +324,15 @@ def price_sessions(sessions, location, cfg, battery=None, manual=None, locations
     lat_col, lon_col = "coordinate.latitude", "coordinate.longitude"
     if len(out) and not location.empty and lat_col in location:
         pos = _asof(location, out["start"], [lat_col, lon_col], tolerance=None)
-        locs = [config.match(cfg, la, lo) for la, lo in zip(pos[lat_col], pos[lon_col])]
+        locs = [config.match(cfg, la, lo) for la, lo in zip(pos[lat_col], pos[lon_col], strict=True)]
     else:
         locs = [None] * len(out)
     set_by_hand = [(locations or {}).get(int(t.timestamp())) for t in out["start"]]
     by_name = {x["name"]: x for x in cfg["locations"]}
-    locs = [by_name.get(n) if n else loc for n, loc in zip(set_by_hand, locs)]
+    locs = [by_name.get(n) if n else loc for n, loc in zip(set_by_hand, locs, strict=True)]
     tz = cfg.get("timezone", "Europe/Paris")
     names, prices, costs, cheapest_costs, fees = [], [], [], [], []
-    for (_, sess), loc, label in zip(out.iterrows(), locs, set_by_hand):
+    for (_, sess), loc, label in zip(out.iterrows(), locs, set_by_hand, strict=True):
         name = label or (loc["name"] if loc else None)
         price = loc["price_per_kwh"] if loc else cfg["default_price"]
         cost = sess["kwh_from_power"] * price if price is not None else float("nan")

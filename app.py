@@ -272,7 +272,7 @@ if not REPORT_ON:
     names.remove("Report")
 if IS_ADMIN:
     names.extend(["Users", "Settings"])
-tabs = dict(zip(names, st.tabs(names)))
+tabs = dict(zip(names, st.tabs(names), strict=True))
 tab_now, tab_trips, tab_charge, tab_batt, tab_ins, tab_path, tab_air, tab_data = (
     tabs[n] for n in ("Now", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data")
 )

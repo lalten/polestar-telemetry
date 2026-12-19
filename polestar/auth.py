@@ -148,7 +148,7 @@ def upsert_user(db, email, is_admin=False, actor_email=None, cfg=None):
         raise ValueError(f"{norm} is already a bootstrap admin in config.")
     if actor_email and normalize_email(actor_email) == norm and not is_admin:
         raise ValueError("You cannot remove your own admin access.")
-    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    now = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     db.execute(
         "INSERT INTO users (email, is_admin, added_at) VALUES (?, ?, ?) "
         "ON CONFLICT(email) DO UPDATE SET is_admin = excluded.is_admin",

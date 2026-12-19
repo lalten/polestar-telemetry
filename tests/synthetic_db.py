@@ -306,7 +306,7 @@ def main():
     Path(path).unlink(missing_ok=True)
     db = connect(path)
     events = sorted(build(time.time() - 120), key=lambda e: e[0])
-    for ts, domain, payload in events:
+    for _ts, domain, payload in events:
         store(db, VIN, domain, payload)
     db.commit()
     add_reports(db, dt.datetime.now(TZ))

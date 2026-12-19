@@ -16,7 +16,7 @@ from tests import synthetic_db
 def demo_db(tmp_path_factory):
     path = str(tmp_path_factory.mktemp("demo") / "demo.db")
     db = collect.connect(path)
-    for ts, domain, payload in sorted(synthetic_db.build(time.time() - 120), key=lambda e: e[0]):
+    for _ts, domain, payload in sorted(synthetic_db.build(time.time() - 120), key=lambda e: e[0]):
         collect.store(db, synthetic_db.VIN, domain, payload)
     db.commit()
     return path

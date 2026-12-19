@@ -100,7 +100,7 @@ def state_segments(availability, sessions, now):
     charge_starts = sorted(sessions["start"]) if not sessions.empty else []
     a = availability_states(availability)
     times, states = list(a["time"]), list(a["state"])
-    for i, (t, state) in enumerate(zip(times, states)):
+    for i, (t, state) in enumerate(zip(times, states, strict=True)):
         if state == "Unknown":
             continue
         end = times[i + 1] if i + 1 < len(times) else now

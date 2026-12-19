@@ -8,7 +8,7 @@ import signal
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 
@@ -252,7 +252,7 @@ def run(client, db, interval=None, interval_active=None, once=False, stop=None):
             client.sync_config(cfg["polestar"])
         idle = interval or cfg["interval"]
         active = interval_active or cfg["interval_active"]
-        stamp = datetime.now(timezone.utc).strftime("%H:%M:%S")
+        stamp = datetime.now(UTC).strftime("%H:%M:%S")
         if hasattr(client, "configured") and not client.configured:
             msg = (
                 "missing Polestar API credentials: set POLESTAR_APP_ID and POLESTAR_SECRET "

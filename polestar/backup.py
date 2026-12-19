@@ -14,7 +14,7 @@ import sqlite3
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -55,7 +55,7 @@ def backup_db(db_path, dest_dir, keep=14, now=None):
     Returns `(out_path, kept_count)`."""
     dest = Path(dest_dir)
     os.makedirs(dest, mode=0o700, exist_ok=True)
-    ts = datetime.now(timezone.utc) if now is None else datetime.fromtimestamp(now, timezone.utc)
+    ts = datetime.now(UTC) if now is None else datetime.fromtimestamp(now, UTC)
     out = dest / f"telemetry-{ts.strftime('%Y%m%d-%H%M')}.db.gz"
     if out.exists():
         out = dest / f"telemetry-{ts.strftime('%Y%m%d-%H%M-%S')}.db.gz"

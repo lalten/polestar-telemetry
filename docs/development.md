@@ -2,7 +2,7 @@
 
 ```sh
 uv run pytest          # the whole suite; no network calls
-prek install           # install git hooks (ruff + basic checks)
+prek install           # install git hooks
 prek run --all-files   # run all hooks manually
 ```
 

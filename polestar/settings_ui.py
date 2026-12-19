@@ -377,7 +377,7 @@ def _render_secret_clear_buttons(db_path, fields, overrides):
     if not present:
         return
     cols = st.columns(len(present))
-    for col, (key, label) in zip(cols, present):
+    for col, (key, label) in zip(cols, present, strict=True):
         if col.button(f"Clear {label}", key=f"clear_{key}", width="stretch"):
             _reset(db_path, (key,), label)
 

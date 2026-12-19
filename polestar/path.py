@@ -51,7 +51,7 @@ def set_label(db, seed, label):
         raise ValueError(f"the label can have at most {LABEL_MAX_LEN} characters")
     db.execute(
         "INSERT OR REPLACE INTO place_labels (seed, label, updated_at) VALUES (?,?,?)",
-        (seed, label, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")),
+        (seed, label, dt.datetime.now(dt.UTC).isoformat(timespec="seconds")),
     )
     db.commit()
 
@@ -116,9 +116,9 @@ def stops(trips, positions):
     times = positions["time"].tolist()
     places = positions["place"].tolist()
     for i, t in out.iterrows():
-        before = [p for tm, p in zip(times, places) if tm <= t["start"]]
+        before = [p for tm, p in zip(times, places, strict=True) if tm <= t["start"]]
         nxt = out["start"].iloc[i + 1] if i + 1 < len(out) else None
-        after = [p for tm, p in zip(times, places) if tm > t["end"] and (nxt is None or tm < nxt)]
+        after = [p for tm, p in zip(times, places, strict=True) if tm > t["end"] and (nxt is None or tm < nxt)]
         frm.append(before[-1] if before else (to[-1] if to else None))
         to.append(after[0] if after else None)
     return out.assign(frm=frm, to=to)
@@ -173,7 +173,7 @@ def stays(trips, window_start, now):
 
 def fit_view(lat, lon, width=1040, height=520, pad=0.7, lo=6.5, hi=12.5):
     """Map centre and zoom that frame the given points (web-mercator, with some padding)."""
-    pts = [(a, b) for a, b in zip(lat, lon) if a is not None]
+    pts = [(a, b) for a, b in zip(lat, lon, strict=True) if a is not None]
     la0, la1 = min(a for a, _ in pts), max(a for a, _ in pts)
     lo0, lo1 = min(b for _, b in pts), max(b for _, b in pts)
     cy = (la0 + la1) / 2
