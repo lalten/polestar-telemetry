@@ -6,18 +6,18 @@ Register for API access on the [Polestar Data Portal](https://data-portal.polest
 
 It gives you three values: Client ID, Client secret and Account ID. They go into `.env` as `APP_ID`, `SECRET` and `ACCOUNT_ID` (table below).
 
-`M2M_ENDPOINT` is the token URL of the API's server, `https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token` (see [`api.json`](../api.json)). The app asks for the read-only `pdp-telemetry/*` and `pdp-charging/*` scopes on its own, so there is nothing to select. Keep the secret out of git (`.env` is ignored) and treat it like a password. [evcc](https://docs.evcc.io/en/vehicles/polestar) documents the same three values.
+`M2M_ENDPOINT` is the token URL of the API's server (defaults to `https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token`, see [`api.json`](../api.json)). The app asks for the read-only `pdp-telemetry/*` and `pdp-charging/*` scopes on its own, so there is nothing to select. Keep the secret out of git (`.env` is ignored) and treat it like a password. [evcc](https://docs.evcc.io/en/vehicles/polestar) documents the same three values.
 
 | Variable | Portal label | Meaning |
 |---|---|---|
-| `M2M_ENDPOINT` | | Token URL (may end in `/token`) |
+| `M2M_ENDPOINT` | | Optional token URL (defaults to EU Data Portal endpoint; may end in `/token`) |
 | `APP_ID` | Client ID | API client ID |
 | `SECRET` | Client secret | API client secret |
-| `ACCOUNT_ID` | Account ID | Sent as the `x-client-id` header (differs from `APP_ID`) |
+| `ACCOUNT_ID` | Account ID | Sent as the `x-client-id` header (defaults to `APP_ID` when unset or empty) |
 | `DASHBOARD_PASSWORD` | | Optional login page for the whole dashboard, see [Access](deployment.md#access-and-the-login-page) |
 | `ADMIN_PASSWORD` | | Optional. Unlocks the few things the dashboard can change (manual charge costs); without it editing is off. Generate one with `openssl rand -base64 18`. Both password variables accept an Argon2 hash, see [Access](deployment.md#access-and-the-login-page) |
 
-Optional environment variables: `DB_PATH` (default `data/telemetry.db`), `CONFIG_PATH` (default `config.toml`), `BATTERY_KWH` (usable capacity used for energy estimates, default 78, unverified), `BIND_ADDR` (address the dashboard listens on, default `127.0.0.1`), `CLAUDE_BIN` (path of the `claude` CLI for the Claude reports), `NOTIFY_URL` (push failure messages, see [Claude reports](deployment.md#claude-reports-claude-code-cli)), `HEARTBEAT_URL` (Healthchecks.io ping for the [stale-data alert](deployment.md#stale-data-alert)), `BACKUP_DIR` and `KEEP` (where `deploy/backup.sh` writes and how many copies it keeps), `COLLECTOR` (container name the host scripts use), `POLESTAR_MOCK=1` (show the design mock-up tabs on synthetic data).
+Optional environment variables: `DB_PATH` (default `data/telemetry.db`, `/data/telemetry.db` in Docker), `CONFIG_PATH` (default `config.toml`, `/data/config.toml` in Docker), `BATTERY_KWH` (usable capacity used for energy estimates, default 78, unverified), `POLESTAR_VIN` (pick one car when the account has more than one), `BIND_ADDR` (address the dashboard binds to, default `127.0.0.1`), `PORT` (host port for the dashboard, default `8501`), `DATA_DIR` (Docker volume name or host directory mounted at `/data`, default `telemetry`), `PUID` and `PGID` (container user/group IDs, default `10001`), `CLAUDE_BIN` (path of the `claude` CLI for `deploy/report.sh`), `NOTIFY_URL` (ntfy-style failure/recovery notifications, see [Stale-data alert](deployment.md#stale-data-alert-and-health-checks)), `HEARTBEAT_URL` (Healthchecks.io ping URL for the collector), `BACKUP_DIR` (default `/data/backups` in Docker, `~/polestar-backups` in `deploy/backup.sh`), `BACKUP_KEEP` (number of automatic backups kept, default `14`; `0` disables automatic backups), `BACKUP_INTERVAL_HOURS` (hours between automatic backups, default `24`), `KEEP` (number of copies kept by `deploy/backup.sh`, default `14`), `COMPOSE` (Compose command for `deploy/` scripts, default `docker compose`), `COLLECTOR_SERVICE` (Compose service name for `deploy/` scripts, default `collector`), `POLESTAR_MOCK=1` (show the design mock-up tabs on synthetic data).
 
 ## `config.toml`
 

@@ -20,29 +20,26 @@ The [Polestar Data Portal API](api.json) only returns the **current state** of t
 
 <sub>Screenshots use a synthetic car and made-up places (see [`demo/`](demo/)); the sample report was written by the real `claude` CLI from those synthetic figures.</sub>
 
-How it fits together. The report step runs on the host, not in a container, because the containers have no `claude` CLI.
+How it fits together. Both containers pull the pre-built multi-arch image (`ghcr.io/lalten/polestar-telemetry:latest`) and share one `/data` volume. Freshness alerts and daily gzipped backups run inside the collector; the optional report step runs on the host because the container has no `claude` CLI.
 
 ```mermaid
 flowchart LR
     api["Polestar Data Portal API<br/>read-only GETs"]
-    subgraph host["One machine: rootless podman + systemd"]
+    subgraph host["One machine: Docker Compose"]
         direction LR
-        collector["collector<br/>polestar/collect.py"]
-        db[("SQLite (WAL)<br/>raw snapshots, reports,<br/>manual costs")]
+        collector["collector<br/>polestar/collect.py<br/>+ heartbeat & daily backup"]
+        db[("SQLite (WAL)<br/>/data/telemetry.db<br/>optional config.toml")]
         derive["derive / insights /<br/>charging / stats<br/>(computed on read)"]
         app["Streamlit dashboard<br/>app.py, port 8501"]
-        timer["systemd timers<br/>report Mon 08:15<br/>backup 03:30"]
-        claude["claude -p on the host<br/>period summaries"]
-        backups[("gzip backups<br/>keep 14")]
+        backups[("/data/backups<br/>gzip, keep 14")]
+        claude["optional host cron<br/>deploy/report.sh + claude -p"]
     end
     you(["You<br/>browser or phone"])
 
     api --> collector --> db --> derive --> app --> you
-    timer --> claude
+    collector -. "online backup" .-> backups
+    claude -- "docker compose exec" --> db
     derive -- "aggregates only,<br/>no VIN or position" --> claude
-    claude -- "Report tab" --> db
-    timer --> backups
-    db -. "online backup" .-> backups
 
     classDef accent fill:#ED760E,stroke:#ED760E,color:#000
     classDef gold fill:#F6BE00,stroke:#F6BE00,color:#000
@@ -50,40 +47,38 @@ flowchart LR
     classDef dark fill:#53565A,stroke:#53565A,color:#fff
     class collector,app accent
     class claude gold
-    class derive,timer grey
+    class derive grey
     class db,backups dark
     class api,you grey
     style host fill:#FFFFFF,stroke:#B1B3B3,stroke-dasharray:4 4,color:#53565A
     linkStyle default stroke:#75787B,stroke-width:1.5px
 ```
 
-Python 3.11 or newer (developed on 3.15), SQLite, Streamlit, Plotly. Runs on a laptop for development and in two containers (collector and dashboard) on a small server.
+Python 3.11 or newer (developed on 3.15), SQLite, Streamlit, Plotly. Runs on a laptop for development and in two containers (collector and dashboard) via Docker Compose.
 
 ## Quick start
 
-Needs a Linux or macOS machine with [mise](https://mise.jdx.dev), git and podman (or docker). Register for API access on the [Polestar Data Portal](https://data-portal.polestar.com/) first and note the Client ID, Client secret and Account ID ([how](docs/configuration.md#credentials-env-never-committed)).
+Needs Docker with Compose. Register for API access on the [Polestar Data Portal](https://data-portal.polestar.com/) first and note the Client ID, Client secret and Account ID ([how](docs/configuration.md#credentials-env-never-committed)).
 
-### Deploy (copy and paste)
+### Deploy with Docker Compose
 
-Replace the three placeholders, then run the block. It builds the two containers, waits until the dashboard is healthy and installs the Claude reports timer.
+Download `docker-compose.yml` and `.env.example` (or clone the repo), fill in `.env`, and start the stack:
 
 ```sh
-git clone https://github.com/coulof/polestar-telemetry.git && cd polestar-telemetry
-cat > .env <<'EOF'
-M2M_ENDPOINT=https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token
-APP_ID=<client id>
-SECRET=<client secret>
-ACCOUNT_ID=<account id>
-EOF
-chmod 600 .env
-mise run deploy
+curl -fsSLO https://raw.githubusercontent.com/lalten/polestar-telemetry/main/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/lalten/polestar-telemetry/main/.env.example
+mv .env.example .env && chmod 600 .env
+# edit .env and set APP_ID, SECRET and ACCOUNT_ID
+docker compose up -d
 ```
 
 Open <http://127.0.0.1:8501>. The first data appears after the first poll (up to 5 minutes).
 
-- **No Claude subscription?** Run `mise run deploy:stack` instead: it skips the Claude reports. Also set `[report] enabled = false` in `config.toml` to hide the Report tab.
-- **Prices, locations, time zone:** edit the `config.toml` that deploy created from [`config.example.toml`](config.example.toml); changes apply without a restart.
+- **Storage and permissions:** defaults to the named volume `telemetry`; set `DATA_DIR`, `PUID` and `PGID` for a host directory—see [Deployment](docs/deployment.md#storage-and-permissions).
+- **No Claude subscription?** Set `[report] enabled = false` in `/data/config.toml` to hide the Report tab.
+- **Prices, locations, time zone:** optionally place [`config.example.toml`](config.example.toml) at `/data/config.toml` inside the volume (or host folder); changes apply without a restart.
 - **Reach it from your phone or add a login:** see [Deployment](docs/deployment.md#access-and-the-login-page).
+- **Update:** `docker compose pull && docker compose up -d`.
 
 ### Run from source (development)
 

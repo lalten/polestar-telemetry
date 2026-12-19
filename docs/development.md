@@ -33,19 +33,20 @@ See [`AGENTS.md`](../AGENTS.md) for coding rules and [Deployment](deployment.md)
 | `polestar/stats.py` | Period ids and aggregates (week, month, quarter, year) without VIN or coordinates |
 | `polestar/report.py` | Claude reports: prompt, storage, due periods, `claude -p` call |
 | `polestar/admin.py` | Dashboard and admin passwords: sessions and lockout |
-| `polestar/freshness.py` | Age of the collector's last successful poll, for the stale-data alert |
+| `polestar/freshness.py` | Poll freshness check (`--check`), Healthchecks.io heartbeat and ntfy notifications |
+| `polestar/backup.py` | WAL-safe gzipped online SQLite backups with retention pruning and `--stdout` streaming |
 | `polestar/costs.py` | Manual charge costs stored per session |
 | `polestar/theme.py` | Chart styling, CSS and the status chip |
 | `polestar/path.py` | Path tab: parked places, trip stops, trail map, stays timeline |
 | `polestar/mock_compare.py` | Design mock-up on synthetic data |
-| `deploy/` | systemd units and timers (stack, report, backup), `update.sh`, `report.sh`, `backup.sh`, `freshness.sh`, `notify.sh` |
+| `deploy/` | Host-side Docker Compose scripts: `report.sh`, `backup.sh`, `notify.sh` |
 | `static/` | Self-hosted Inter font and its licence (`OFL.txt`, must stay next to the font) |
 | `demo/` | Synthetic database and screenshot capture for the README images |
 | `docs/img/` | README screenshots and tour |
 | `.github/workflows/ci.yml`, `.github/dependabot.yml` | Lint, tests and a Docker image build with a health check on every push; dependency update PRs |
 | `LICENSE` | MIT |
 | `smoke.py` | Credential and endpoint check |
-| `tests/` | pytest suite (no network, no real `claude`), including a headless dashboard run and the host scripts against fake `podman` and `claude` |
+| `tests/` | pytest suite (no network, no real `claude`), including a headless dashboard run and the host scripts against fake `docker` and `claude` |
 
 ## Public demo
 
@@ -54,7 +55,6 @@ See [`AGENTS.md`](../AGENTS.md) for coding rules and [Deployment](deployment.md)
 ```sh
 mise run demo:build     # image only
 mise run demo:up        # the container on http://127.0.0.1:8599
-mise run demo:tunnel    # Cloudflare Tunnel on the host (wrangler tunnel run, uses your wrangler login)
 ```
 
-To publish at `polestar.lafabrique.ai`: pre-install a pinned `wrangler` binary (`npm install --prefix ~/.local wrangler@<version>`), log in (`wrangler login --device`), create the tunnel once (`wrangler tunnel create polestar-demo`), add the public hostname in Cloudflare Zero Trust (Networks, Tunnels) with service `http://127.0.0.1:8599`, and put the tunnel's ID in the `demo:tunnel` task and in `deploy/polestar-demo-tunnel.service`. For boot persistence install `deploy/polestar-demo.service` and `deploy/polestar-demo-tunnel.service` like the other user units. Consider a rate-limiting rule on the hostname.
+Publish `http://127.0.0.1:8599` behind any TLS reverse proxy or tunnel (e.g., Cloudflare Tunnel, Caddy, nginx), and consider adding a rate-limiting rule on the hostname.
