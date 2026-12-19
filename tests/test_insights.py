@@ -50,6 +50,66 @@ def test_state_segments_merge_and_charging():
     assert (parked["end"].iloc[0] - parked["start"].iloc[0]) == pd.Timedelta("20min")
 
 
+def test_availability_states_classification():
+    a = pd.DataFrame({
+        "time": ts(0, 10, 20, 30, 40, 50),
+        "usageMode": ["USAGE_MODE_DRIVING", "USAGE_MODE_INACTIVE", None, None, None, "USAGE_MODE_UNSPECIFIED"],
+        "availabilityStatus": [
+            "AVAILABILITY_STATUS_AVAILABLE", "AVAILABILITY_STATUS_AVAILABLE",
+            "AVAILABILITY_STATUS_UNAVAILABLE", "AVAILABILITY_STATUS_AVAILABLE",
+            "AVAILABILITY_STATUS_UNAVAILABLE", "AVAILABILITY_STATUS_UNAVAILABLE",
+        ],
+        "unavailableReason": [
+            None, None, "UNAVAILABLE_REASON_CAR_IN_USE", None,
+            "UNAVAILABLE_REASON_NO_INTERNET", "UNAVAILABLE_REASON_POWER_SAVING_MODE",
+        ],
+    })
+    assert insights.availability_states(a)["state"].tolist() == [
+        "Driving", "Parked", "Driving", "Parked", "Unknown", "Unknown",
+    ]
+    assert insights.availability_states(pd.DataFrame()).empty
+    assert insights.availability_states(None).empty
+
+
+def test_state_segments_closes_driving_on_available_or_offline_rows():
+    a = pd.DataFrame({
+        "time": ts(0, 30, 60, 120, 180),
+        "usageMode": ["USAGE_MODE_DRIVING", None, "USAGE_MODE_DRIVING", None, None],
+        "availabilityStatus": [
+            "AVAILABILITY_STATUS_UNAVAILABLE", "AVAILABILITY_STATUS_AVAILABLE",
+            "AVAILABILITY_STATUS_UNAVAILABLE", "AVAILABILITY_STATUS_UNAVAILABLE",
+            "AVAILABILITY_STATUS_AVAILABLE",
+        ],
+        "unavailableReason": [
+            "UNAVAILABLE_REASON_CAR_IN_USE", None,
+            "UNAVAILABLE_REASON_CAR_IN_USE", "UNAVAILABLE_REASON_NO_INTERNET", None,
+        ],
+    })
+    seg = insights.state_segments(a, pd.DataFrame(columns=["start", "end"]), ts(240)[0])
+    driving = seg[seg["state"] == "Driving"].sort_values("start")
+    assert list(driving["end"] - driving["start"]) == [pd.Timedelta("30min"), pd.Timedelta("60min")]
+    parked = seg[seg["state"] == "Parked"].sort_values("start")
+    assert list(parked["end"] - parked["start"]) == [pd.Timedelta("30min"), pd.Timedelta("60min")]
+
+
+def test_state_segments_drops_long_driving_spans_and_clamps_at_charging():
+    long_m = (insights.MAX_DRIVING_HOURS + 2) * 60
+    a = pd.DataFrame({
+        "time": ts(0, long_m, long_m + 60, long_m + 120),
+        "usageMode": ["USAGE_MODE_DRIVING", "USAGE_MODE_INACTIVE", "USAGE_MODE_DRIVING", "USAGE_MODE_DRIVING"],
+    })
+    sess = pd.DataFrame({"start": ts(long_m + 90), "end": ts(long_m + 150)})
+    # a closed drive over the limit is dropped, a long Parked span is kept, an open drive stops at the charge start
+    seg = insights.state_segments(a, sess, ts(long_m * 3)[0])
+    driving = seg[seg["state"] == "Driving"]
+    assert len(driving) == 1
+    assert driving.iloc[0]["start"] == ts(long_m + 60)[0] and driving.iloc[0]["end"] == ts(long_m + 90)[0]
+    assert len(seg[seg["state"] == "Parked"]) == 1 and len(seg[seg["state"] == "Charging"]) == 1
+
+    stale = pd.DataFrame({"time": ts(0), "usageMode": ["USAGE_MODE_DRIVING"]})   # never closed
+    assert insights.state_segments(stale, pd.DataFrame(columns=["start", "end"]), ts(long_m)[0]).empty
+
+
 def test_activity_grid_splits_hours_and_midnight_and_skips_parked():
     t = lambda s: pd.Timestamp(s, tz="UTC")
     seg = pd.DataFrame({"start": [t("2026-05-11 21:50"), t("2026-05-12 08:00"), t("2026-05-12 10:10")],

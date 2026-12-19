@@ -4,6 +4,31 @@ All of these are estimates from sparse, event-driven snapshots."""
 import pandas as pd
 
 DRIVING_MODES = {"USAGE_MODE_DRIVING", "USAGE_MODE_ACTIVE", "USAGE_MODE_ENGINE_ON"}
+MAX_DRIVING_HOURS = 12  # longer driving spans usually mean a missed stop event / telemetry gap
+
+
+def availability_states(availability):
+    """Classify each availability snapshot as Driving, Parked, or Unknown, sorted by time.
+
+    Explicit `usageMode` takes precedence over `availabilityStatus` (cars can report
+    `AVAILABILITY_STATUS_AVAILABLE` alongside `USAGE_MODE_DRIVING`). When `usageMode` is
+    absent or unspecified, `UNAVAILABLE_REASON_CAR_IN_USE` indicates Driving,
+    `AVAILABILITY_STATUS_AVAILABLE` indicates Parked, and offline/inconclusive rows are Unknown."""
+    if availability is None or availability.empty:
+        return pd.DataFrame(columns=["time", "state"])
+    a = availability.sort_values("time")
+    states = []
+    for _, row in a.iterrows():
+        mode, status, reason = row.get("usageMode"), row.get("availabilityStatus"), row.get("unavailableReason")
+        if pd.notna(mode) and mode != "USAGE_MODE_UNSPECIFIED":
+            states.append("Driving" if mode in DRIVING_MODES else "Parked")
+        elif pd.notna(reason) and reason == "UNAVAILABLE_REASON_CAR_IN_USE":
+            states.append("Driving")
+        elif pd.notna(status) and status == "AVAILABILITY_STATUS_AVAILABLE":
+            states.append("Parked")
+        else:
+            states.append("Unknown")
+    return pd.DataFrame({"time": a["time"].to_numpy(), "state": states})
 
 
 def real_range(trips, min_soc_drop=2):
@@ -64,14 +89,23 @@ def monthly(sessions, trips, g_per_kwh=None, tz=None):
 
 
 def state_segments(availability, sessions, now):
-    """Time spans of Driving / Parked (from `usageMode` events) and Charging (from sessions)."""
+    """Time spans of Driving / Parked (from availability events) and Charging (from sessions).
+
+    Unknown/inconclusive rows end any preceding Driving or Parked span without emitting a state.
+    Driving spans are clamped at the start of a charging session and dropped if longer than
+    MAX_DRIVING_HOURS."""
     rows = []
-    if not availability.empty and "usageMode" in availability:
-        a = availability.dropna(subset=["usageMode"]).sort_values("time")
-        times, modes = list(a["time"]), list(a["usageMode"])
-        for i, (t, m) in enumerate(zip(times, modes)):
-            end = times[i + 1] if i + 1 < len(times) else now
-            rows.append((t, end, "Driving" if m in DRIVING_MODES else "Parked"))
+    charge_starts = sorted(sessions["start"]) if not sessions.empty else []
+    a = availability_states(availability)
+    times, states = list(a["time"]), list(a["state"])
+    for i, (t, state) in enumerate(zip(times, states)):
+        if state == "Unknown":
+            continue
+        end = times[i + 1] if i + 1 < len(times) else now
+        if state == "Driving":
+            end = min([end] + [c for c in charge_starts if t < c < end])
+        if end > t:
+            rows.append((t, end, state))
     for _, s in sessions.iterrows():
         rows.append((s["start"], s["end"], "Charging"))
     df = pd.DataFrame(rows, columns=["start", "end", "state"])
@@ -80,7 +114,9 @@ def state_segments(availability, sessions, now):
     df = df.sort_values(["state", "start"]).reset_index(drop=True)
     # merge back-to-back segments of the same state
     run = ((df["state"] != df["state"].shift()) | (df["start"] > df["end"].shift())).cumsum()
-    return df.groupby(run).agg(start=("start", "min"), end=("end", "max"), state=("state", "first")).reset_index(drop=True)
+    out = df.groupby(run).agg(start=("start", "min"), end=("end", "max"), state=("state", "first")).reset_index(drop=True)
+    too_long = (out["state"] == "Driving") & ((out["end"] - out["start"]) > pd.Timedelta(hours=MAX_DRIVING_HOURS))
+    return out[~too_long].reset_index(drop=True)
 
 
 def activity_grid(segments, tz):

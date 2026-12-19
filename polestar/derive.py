@@ -11,7 +11,7 @@ import json
 import pandas as pd
 
 from . import config
-from .insights import DRIVING_MODES
+from .insights import availability_states
 
 BATTERY_KWH = config.DEFAULT_BATTERY_KWH  # usable capacity default (kWh); tests may monkeypatch this
 
@@ -64,14 +64,15 @@ def _asof(df, times, cols, direction="backward", tolerance="1h"):
 
 
 def _driving_windows(availability):
-    """(start, end) of each completed drive from `usageMode` events; each window is its own trip.
-    A drive still in progress has no end yet and is left out."""
-    a = availability.dropna(subset=["usageMode"]).sort_values("time")
+    """(start, end) of each completed drive from availability events; each window is its own trip.
+    Any non-Driving state (Parked or Unknown/inconclusive) closes an open window so sparse data
+    cannot bridge across days. A drive still in progress has no end yet and is left out."""
+    a = availability_states(availability)
     wins, start = [], None
-    for t, mode in zip(a["time"], a["usageMode"]):
-        if mode in DRIVING_MODES and start is None:
+    for t, state in zip(a["time"], a["state"]):
+        if state == "Driving" and start is None:
             start = t
-        elif mode not in DRIVING_MODES and start is not None:
+        elif state != "Driving" and start is not None:
             wins.append((start, t))
             start = None
     return wins
