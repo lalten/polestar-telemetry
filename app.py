@@ -464,7 +464,7 @@ with tab_charge:
         cdb.close()
         c = st.columns(4)
         c[0].metric("Energy", f"{sessions['kwh_from_power'].sum():.0f} kWh", border=True,
-                    help=f"{len(sessions)} session(s) in this period.")
+                    help=f"{len(sessions)} session(s) in this period. Integrated from charging power (measured at the charger, includes losses).")
         c[1].metric("Peak power", f"{sessions['peak_kw'].max():.1f} kW", border=True)
         priced = sessions["cost"].notna()
         c[2].metric("Cost", f"€{sessions['cost'].sum():.2f}", border=True,
@@ -670,8 +670,12 @@ with tab_air:
         if pd.notna(last["last_cycle"]):
             ago = pd.Timestamp.now(tz=LOCAL_TZ) - last["last_cycle"]
             c[2].metric("Last pre-cleaning", f"{ago.days} d ago" if ago.days else f"{int(ago.total_seconds() // 3600)} h ago",
-                        border=True, help=f"{last['last_cycle']:%d %b %H:%M}")
-            c[3].metric("Cycle valid", "Yes" if last["cycle_valid"] else "No", border=True)
+                        border=True,
+                        help=f"Completed {last['last_cycle']:%d %b %H:%M}. Cabin air purification run through the ventilation filter "
+                             "before driving (started manually in the car or app, or automatically after parking preconditioning).")
+            c[3].metric("Cycle valid", "Yes" if last["cycle_valid"] else "No", border=True,
+                        help="The car's own flag (lastCycleValid) for whether the last pre-cleaning cycle counts as valid. "
+                             "Polestar does not document the exact rule — likely whether it finished uninterrupted and has not expired.")
         st.caption(f"Last reading {last['time']:%d %b %H:%M}. {len(air)} reading(s) stored. The car measures only now and then, "
                    "so these are spot readings, not a continuous record.")
         pm = air_v.dropna(subset=["pm25"])
@@ -690,11 +694,14 @@ with tab_air:
         if daily["pm25_max"].notna().sum() >= 2:
             st.plotly_chart(views.air_daily_chart(daily, cfg_a, xrange), width="stretch")
         if not daily.empty:
-            st.subheader("Daily summary")
+            st.subheader("Daily summary",
+                         help="Per-day rollup of the car's spot cabin air readings (PM2.5 and the car's own air index).")
             views.table(daily.sort_values("date", ascending=False))
         cycles = derive.cleaning_cycles(air)
         if not cycles.empty:
-            st.subheader("Pre-cleaning cycles")
+            st.subheader("Pre-cleaning cycles",
+                         help="Completed cabin air purification cycles (CleanZone®). Runs the fan through the cabin filter "
+                              "before driving, either started manually or automatically after parking preconditioning.")
             cycles["completed"] = cycles["completed"].dt.tz_convert(LOCAL_TZ)
             views.table(cycles)
 
@@ -707,7 +714,8 @@ with tab_data:
         rows.append({"domain": d, "snapshots": counts.get(d, 0), "last event": last})
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.caption("Events are pushed only when a value changes, so quiet domains can be hours old.")
-    domain = st.selectbox("Latest raw payload", DOMAINS)
+    domain = st.selectbox("Latest raw payload", DOMAINS,
+                          help="Most recent raw JSON snapshot stored for this telemetry domain (VIN removed).")
     if not data[domain].empty:
         with closing(connect(DB_PATH)) as ddb:
             raw = charging.latest_payload(ddb, domain)
@@ -732,7 +740,8 @@ if IS_ADMIN:
         with st.form("invite_user", clear_on_submit=True, border=True):
             c1, c2, c3 = st.columns([3, 1, 1], vertical_alignment="bottom")
             email_in = c1.text_input("Email", placeholder="name@example.com", max_chars=auth.MAX_EMAIL)
-            make_admin = c2.checkbox("Admin")
+            make_admin = c2.checkbox("Admin",
+                                     help="Admins can edit session locations and costs, name places, generate reports, and manage users. Viewers have read-only access.")
             if c3.form_submit_button("Add user", width="stretch") and auth.can_edit(DB_PATH):
                 try:
                     saved_email = auth.upsert_user(udb, email_in, is_admin=make_admin, actor_email=me)
@@ -745,7 +754,8 @@ if IS_ADMIN:
 
         boot = sorted(auth.bootstrap_admins())
         db_users = [u for u in auth.list_users(udb) if u["email"] not in boot]
-        st.subheader("Allowed users")
+        st.subheader("Allowed users",
+                     help="Users allowed to sign in via OIDC. Entries marked Admin · config come from config.toml or ADMIN_EMAILS and cannot be edited here.")
         for b_email in boot:
             with st.container(border=True):
                 c1, c2 = st.columns([4, 1], vertical_alignment="center")

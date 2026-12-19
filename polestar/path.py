@@ -330,7 +330,7 @@ def render(trip_table, location, cfg, period_days, tz, saved=None, db_path=None)
     if span < SHORT_HISTORY_DAYS:
         st.caption(f":material/info: History is short ({span} days): the path fills in as data builds up.")
     zoom = st.segmented_control("Map", ["Follow", "City", "Region"], default="Follow", key="path_zoom",
-                                help="Follow: the map jumps to each day's trips as you move the slider.") or "Follow"
+                                help="Follow: jumps to each day's trips as you move the slider. City: fixed city-level view around your stops. Region: zoomed out to show all stops.") or "Follow"
     in_span = trips[trips["start"] >= days[0]].reset_index(drop=True)
     unlinked = len(in_span) - len(drawable(in_span))
 
@@ -341,9 +341,11 @@ def render(trip_table, location, cfg, period_days, tz, saved=None, db_path=None)
                "report its route, only where it parks."
                + (f" {unlinked} of {len(in_span)} trips have no drawable line (no position reported at one end, or a round trip)." if unlinked else ""))
 
-    st.subheader("Timeline")
+    st.subheader("Timeline",
+                 help="Drives and parked stays over the last 7 days. Unknown means no position was reported for that stay.")
     st.plotly_chart(timeline_figure(trips, now, first_seen=first_seen), width="stretch", config={"displayModeBar": False})
-    st.subheader("Places")
+    st.subheader("Places",
+                 help="Grouped parked locations in the selected period — named from config.toml, custom labels below, or auto-numbered.")
     table(places_table(trips, now, n, first_seen))
     with st.expander("Name a place"):
         edit_labels(seeds, saved, trips["to"].value_counts(), db_path)
