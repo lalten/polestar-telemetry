@@ -1,26 +1,51 @@
+# Polestar telemetry stack (Docker Compose).
+# Copy .env.example to .env (or pass variables via your environment), then run: docker compose up -d
+# Optional config.toml lives at /data/config.toml (same volume as telemetry.db) and reloads without a restart.
+
 services:
   collector:
-    build: .
-    command: ["python", "-m", "polestar.collect", "--loop", "--interval", "300"]
-    env_file: .env          # M2M_ENDPOINT, APP_ID, SECRET, ACCOUNT_ID
+    image: ghcr.io/lalten/polestar-telemetry:latest
+    command: ["python", "-m", "polestar.collect", "--loop"]
+    user: "${PUID:-10001}:${PGID:-10001}"
+    environment:
+      M2M_ENDPOINT: ${M2M_ENDPOINT:-https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token}
+      APP_ID: ${APP_ID:?Set APP_ID in .env or stack environment}
+      SECRET: ${SECRET:?Set SECRET in .env or stack environment}
+      ACCOUNT_ID: ${ACCOUNT_ID:-}
+      POLESTAR_VIN: ${POLESTAR_VIN:-}
+      HEARTBEAT_URL: ${HEARTBEAT_URL:-}
+      NOTIFY_URL: ${NOTIFY_URL:-}
+      BACKUP_DIR: ${BACKUP_DIR:-/data/backups}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
     volumes:
-      - telemetry:/data
-      - ./config.toml:/app/config.toml:ro,z   # poll intervals, priced locations
+      - ${DATA_DIR:-telemetry}:/data
+    healthcheck:
+      test: ["CMD", "python", "-m", "polestar.freshness", "--check"]
+      interval: 5m
+      timeout: 10s
+      retries: 3
     restart: unless-stopped
 
   app:
-    build: .
-    volumes:
-      - telemetry:/data
-      - ./config.toml:/app/config.toml:ro,z
+    image: ghcr.io/lalten/polestar-telemetry:latest
+    user: "${PUID:-10001}:${PGID:-10001}"
     environment:
       BATTERY_KWH: ${BATTERY_KWH:-78}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}   # from .env; unset = editing off
-      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}   # from .env; unset = no login page
-    # The dashboard has no authentication: bind to the Tailscale IP only.
+      POLESTAR_VIN: ${POLESTAR_VIN:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}          # unset = editing off
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}  # unset = no login page
+    volumes:
+      - ${DATA_DIR:-telemetry}:/data
+    # Bind to localhost by default; set BIND_ADDR=0.0.0.0 (or a private IP) when behind a reverse proxy or VPN.
     ports:
-      - "${BIND_ADDR:-127.0.0.1}:8501:8501"
-    depends_on: [collector]
+      - "${BIND_ADDR:-127.0.0.1}:${PORT:-8501}:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
 
 volumes:

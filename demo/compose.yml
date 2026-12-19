@@ -1,6 +1,5 @@
-# Public demo: real dashboard, synthetic data, frozen clock. Published by a Cloudflare Tunnel that runs on the host
-# (`mise run demo:tunnel`, ingress polestar.lafabrique.ai -> http://127.0.0.1:8599 set in the Zero Trust dashboard).
-#   podman-compose -f demo/compose.yml up -d --build      (from the repo root; or: mise run demo:up)
+# Public demo: real dashboard, synthetic data, frozen clock. Published behind a reverse proxy or tunnel on the host.
+#   docker compose -f demo/compose.yml up -d --build      (from the repo root; or: mise run demo:up)
 # Nothing here mounts the real volume, .env or config.toml.
 services:
   demo:
