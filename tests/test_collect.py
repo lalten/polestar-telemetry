@@ -308,7 +308,7 @@ def test_run_checks_scheduled_reports_and_survives_errors(db, tmp_path, monkeypa
     calls = []
 
     def fake_sched(d, cfg, notify=None):
-        calls.append(cfg["report"]["schedule"])
+        calls.append(cfg["report"]["enabled"])
         if len(calls) == 1:
             raise RuntimeError("transient scheduler failure")
         return {"results": [{"period": "2026-W20", "status": "generated"}]}
@@ -324,4 +324,4 @@ def test_run_checks_scheduled_reports_and_survives_errors(db, tmp_path, monkeypa
     monkeypatch.setattr(collect.time, "sleep", fake_sleep)
     with pytest.raises(StopIteration):
         collect.run(FakeClient({}), db)
-    assert calls == ["08:15", "08:15"]
+    assert calls == [True, True]

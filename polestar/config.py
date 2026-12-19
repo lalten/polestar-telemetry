@@ -12,7 +12,6 @@ REPORT_DEFAULTS = {
     "provider": None,
     "model": None,
     "base_url": None,
-    "schedule": "08:15",
 }
 SERVICE_DEFAULTS = {"warn_days": 30, "warn_km": 1500}
 ALERT_DEFAULTS = {"stale_hours": 6}
@@ -53,22 +52,6 @@ def _env_bool(name, default):
     raise ValueError(f"invalid boolean for {name}: {v!r}")
 
 
-def parse_schedule(val):
-    """Parse a daily report schedule as 'HH:MM', or None when disabled."""
-    if val is None or val is False:
-        return None
-    if isinstance(val, str):
-        low = val.strip().lower()
-        if low in ("", "off", "false", "0", "no", "none", "disabled"):
-            return None
-        parts = low.split(":")
-        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit() and len(parts[1]) == 2:
-            h, m = int(parts[0]), int(parts[1])
-            if 0 <= h <= 23 and 0 <= m <= 59:
-                return f"{h:02d}:{m:02d}"
-    raise ValueError(f"invalid report schedule: {val!r}; expected HH:MM or 'off'")
-
-
 def load(path=None):
     path = path or os.environ.get("CONFIG_PATH", DEFAULT_PATH)
     try:
@@ -84,8 +67,6 @@ def load(path=None):
     ambient_tz = (_env_str("TZ") or "").lstrip(":") or None
     tz = (_env_str("POLESTAR_TIMEZONE") or raw.get("timezone") or raw.get("report", {}).get("timezone")
           or ambient_tz or REPORT_DEFAULTS["timezone"])
-    raw_sched = _env_str("REPORT_SCHEDULE")
-    sched = report["schedule"] if raw_sched is None else raw_sched
     return {
         "vin": _env_str("POLESTAR_VIN") or (raw.get("vin") or "").strip() or None,
         "timezone": tz,
@@ -97,7 +78,6 @@ def load(path=None):
             "provider": _env_str("REPORT_PROVIDER", report["provider"]),
             "model": _env_str("REPORT_MODEL", report["model"]),
             "base_url": _env_str("REPORT_BASE_URL", report["base_url"]),
-            "schedule": parse_schedule(sched),
             "timezone": tz,
         },
         "co2_g_per_kwh": _env_float("CO2_G_PER_KWH", raw.get("co2", {}).get("g_per_kwh")),

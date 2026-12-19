@@ -44,8 +44,8 @@ CREATE TABLE IF NOT EXISTS report_failures (
 
 CREATE TABLE IF NOT EXISTS report_schedule (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    enabled INTEGER,                -- NULL = use config/env default, 0 = off, 1 = on
-    run_time TEXT,                  -- NULL = use config/env default, else local "HH:MM"
+    enabled INTEGER,                -- NULL or 1 = on, 0 = off
+    run_time TEXT,                  -- NULL = default 08:15, else local "HH:MM"
     last_run_date TEXT,             -- local YYYY-MM-DD of last daily scheduled check
     updated_at TEXT
 );

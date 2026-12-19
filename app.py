@@ -311,9 +311,9 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                     note += " This period has not ended yet; the report will cover data so far."
                 st.caption(note)
         with st.container(border=True):
-            sched = report.effective_schedule(rdb, cfg)
+            sched = report.effective_schedule(rdb)
             h, m = (int(x) for x in sched["time"].split(":"))
-            if st.session_state.pop("report_sched_reset_pending", False) or "report_sched_enabled" not in st.session_state:
+            if "report_sched_enabled" not in st.session_state:
                 st.session_state["report_sched_enabled"] = sched["enabled"]
                 st.session_state["report_sched_time"] = dt.time(h, m)
             auto_on = st.toggle(
@@ -321,7 +321,7 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                 key="report_sched_enabled",
                 help="The collector checks once a day after this local time and writes any newly ended period that has data.",
             )
-            s1, s2, s3 = st.columns([2, 1, 1], vertical_alignment="bottom")
+            s1, s2 = st.columns([2, 1], vertical_alignment="bottom")
             run_t = s1.time_input(
                 f"Daily check ({cfg['report']['timezone']})",
                 step=900,
@@ -334,17 +334,11 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                        if auto_on else "Automatic reports turned off.")
                 st.session_state["report_notice"] = ("success", msg)
                 st.rerun()
-            if s3.button("Use default", key="report_sched_reset", width="stretch", disabled=not sched["override"]) and admin.unlocked(st.session_state):
-                report.clear_schedule(rdb)
-                st.session_state["report_sched_reset_pending"] = True
-                st.session_state["report_notice"] = ("success", "Schedule reset to config/env default.")
-                st.rerun()
-            source = "set in dashboard" if sched["override"] else "from config/env"
             checked = f" · last checked {sched['last_run_date']}" if sched["last_run_date"] else ""
             if sched["enabled"]:
-                st.caption(f"Daily at {sched['time']} {cfg['report']['timezone']} ({source}){checked}. Applies on the next collector poll.")
+                st.caption(f"Daily at {sched['time']} {cfg['report']['timezone']}{checked}. Applies on the next collector poll.")
             else:
-                st.caption(f"Automatic reports are off ({source}){checked}. Applies on the next collector poll.")
+                st.caption(f"Automatic reports are off{checked}. Applies on the next collector poll.")
         views.admin_lock_button("report")
 
 
@@ -373,7 +367,7 @@ if REPORT_ON:
                         shown += 1
                 if not shown:
                     cfg_r = config.load()
-                    sched = report.effective_schedule(rdb, cfg_r)
+                    sched = report.effective_schedule(rdb)
                     base = (f"No report yet. The collector checks daily at {sched['time']} ({cfg_r['report']['timezone']}) "
                             "and writes each weekly, monthly, quarterly and yearly report once it ends"
                             if sched["enabled"] else "No report yet. Automatic report scheduling is off")
@@ -390,7 +384,7 @@ if REPORT_ON:
                                icon=":material/error:")
                 if not reports:
                     cfg_r = config.load()
-                    sched = report.effective_schedule(rdb, cfg_r)
+                    sched = report.effective_schedule(rdb)
                     ends = stats.bounds(stats.period_id(kind, now_local.date()))[2]
                     base = (f"No {ADJ[kind]} report yet. The first is written on {ends:%-d %b %Y}, once the current {kind} ends"
                             if sched["enabled"] else f"No {ADJ[kind]} report yet. Automatic report scheduling is off")
