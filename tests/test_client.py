@@ -1,8 +1,11 @@
+from datetime import datetime, timezone
+from email.utils import format_datetime
+
 import httpx
 import pytest
 
 from polestar import client as client_mod
-from polestar.client import PolestarClient
+from polestar.client import VEHICLES_TTL, PolestarClient, parse_retry_after
 
 
 @pytest.fixture
@@ -10,6 +13,7 @@ def make(monkeypatch):
     """A client over a scripted fake transport: `script(request)` returns the response. No network, no .env."""
     monkeypatch.setattr(client_mod, "load_dotenv", lambda: None)
     monkeypatch.delenv("ACCOUNT_ID", raising=False)
+    monkeypatch.delenv("POLESTAR_VIN", raising=False)
     sleeps = []
     monkeypatch.setattr(client_mod.time, "sleep", sleeps.append)
 
@@ -39,9 +43,10 @@ def test_base_url_strips_token_suffix_and_account_id_defaults_to_app_id(make):
 
 
 def test_token_is_cached_across_calls(make):
-    c, calls, _ = make(lambda r: httpx.Response(200, json={"data": []}))
-    c.vehicles()
-    c.vehicles()
+    c, calls, _ = make(lambda r: httpx.Response(200, json={"data": {}}))
+    c.telemetry("V", "battery")
+    c.telemetry("V", "battery")
+    assert len(gets(calls)) == 2
     assert len(calls) - len(gets(calls)) == 1
 
 
@@ -68,11 +73,65 @@ def test_503_is_retried_with_backoff(make):
     assert sleeps == [1, 2]
 
 
-def test_429_honours_retry_after_capped_at_a_minute(make):
-    answers = iter([(429, {"Retry-After": "3"}), (429, {"Retry-After": "999"}), (200, {})])
+def test_429_raises_immediately_without_retry(make):
+    c, calls, sleeps = make(lambda r: httpx.Response(429, headers={"Retry-After": "120"}, json={}))
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        c.telemetry("V", "battery")
+    assert len(gets(calls)) == 1 and sleeps == []
+    assert exc.value.response.headers["Retry-After"] == "120"
+
+
+def test_503_honours_retry_after_capped_at_a_minute(make):
+    answers = iter([(503, {"Retry-After": "3"}), (503, {"Retry-After": "999"}), (200, {})])
     c, _, sleeps = make(lambda r: httpx.Response((a := next(answers))[0], headers=a[1], json={}))
     c.vehicles()
     assert sleeps == [3, 60]
+
+
+def test_parse_retry_after():
+    assert parse_retry_after("3") == 3.0
+    assert parse_retry_after(" 0 ") == 0.0
+    assert parse_retry_after("120") == 120.0
+    now = 1_700_000_000.0
+    future = format_datetime(datetime.fromtimestamp(now + 45, tz=timezone.utc), usegmt=True)
+    past = format_datetime(datetime.fromtimestamp(now - 30, tz=timezone.utc), usegmt=True)
+    assert parse_retry_after(future, now=now) == pytest.approx(45.0, abs=1.0)
+    assert parse_retry_after(past, now=now) == 0.0
+    for bad in (None, "", "   ", "-5", "nan", "inf", "not-a-date"):
+        assert parse_retry_after(bad, now=now) is None
+
+
+def test_vehicles_is_cached_until_ttl_expires(make, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(client_mod.time, "time", lambda: now[0])
+    c, calls, _ = make(lambda r: httpx.Response(200, json={"data": ["VIN1"]}))
+    assert c.vehicles() == {"data": ["VIN1"]}
+    now[0] += VEHICLES_TTL - 1
+    assert c.vehicles() == {"data": ["VIN1"]}
+    assert len(gets(calls)) == 1
+    now[0] += 1
+    assert c.vehicles() == {"data": ["VIN1"]}
+    assert len(gets(calls)) == 2
+
+
+def test_vehicles_does_not_cache_empty_list(make):
+    answers = iter([{"data": []}, {"data": ["VIN1"]}])
+    c, calls, _ = make(lambda r: httpx.Response(200, json=next(answers)))
+    assert c.vehicles() == {"data": []}
+    assert c.vehicles() == {"data": ["VIN1"]}
+    assert len(gets(calls)) == 2
+
+
+def test_polestar_vin_skips_vehicles_endpoint(make, monkeypatch):
+    monkeypatch.setenv("POLESTAR_VIN", " VIN1 ")
+    c, calls, _ = make(lambda r: httpx.Response(500, json={}))
+    assert c.vehicles() == {"data": ["VIN1"]}
+    assert calls == []
+
+    monkeypatch.setenv("POLESTAR_VIN", "   ")
+    c, calls, _ = make(lambda r: httpx.Response(200, json={"data": ["VIN3"]}))
+    assert c.vehicles() == {"data": ["VIN3"]}
+    assert [r.url.path for r in gets(calls)] == ["/v1/vehicles"]
 
 
 def test_401_fetches_a_new_token_and_retries(make):
