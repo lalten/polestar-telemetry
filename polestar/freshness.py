@@ -1,11 +1,19 @@
-"""How long ago the collector last got data from the API, for deploy/freshness.sh.
+"""How long ago the collector last got data from the API, plus health check and alerting.
 
 `python -m polestar.freshness` prints the age in whole seconds, or `none` before the first successful poll.
+`python -m polestar.freshness --check` exits 0 when healthy (or before the first poll), else 1.
 This is the time of the last poll that fetched anything, not the newest event: a parked car can send no
 new events for hours while the collector is healthy."""
+import argparse
+import os
+import sys
 import time
 
-from polestar.collect import DB_PATH, connect
+import httpx
+
+from . import config
+
+TIMEOUT = 20
 
 
 def age_seconds(db, now=None):
@@ -13,8 +21,73 @@ def age_seconds(db, now=None):
     return None if row is None else max(0, int((time.time() if now is None else now) - row[0]))
 
 
+def notify(title, message, url=None, http=None):
+    """Print to stderr and, when NOTIFY_URL (or `url`) is set, POST ntfy-style. Never pass DB data."""
+    print(f"{title}: {message}", file=sys.stderr, flush=True)
+    target = os.environ.get("NOTIFY_URL", "") if url is None else url
+    if not target:
+        return
+    try:
+        if http is not None:
+            http.post(target, content=message, headers={"Title": title}, timeout=TIMEOUT)
+        else:
+            httpx.post(target, content=message, headers={"Title": title}, timeout=TIMEOUT)
+    except httpx.HTTPError:
+        pass
+
+
+def ping_heartbeat(url, suffix="", http=None):
+    """GET a Healthchecks.io-style ping URL (with optional `/fail` suffix)."""
+    if not url:
+        return
+    target = url.rstrip("/") + suffix
+    try:
+        if http is not None:
+            http.get(target, timeout=TIMEOUT)
+        else:
+            httpx.get(target, timeout=TIMEOUT)
+    except httpx.HTTPError:
+        pass
+
+
+def check_and_notify(db, cfg, was_stale=False, heartbeat_url=None, notify_url=None, now=None, http=None):
+    """Check poll freshness, ping HEARTBEAT_URL, and notify on stale/recovery transitions.
+
+    Returns the new `stale` boolean state. Before the first successful poll, does nothing."""
+    hb = os.environ.get("HEARTBEAT_URL", "") if heartbeat_url is None else heartbeat_url
+    n_url = os.environ.get("NOTIFY_URL", "") if notify_url is None else notify_url
+    age = age_seconds(db, now=now)
+    if age is None:
+        return was_stale
+
+    limit_h = cfg["alerts"]["stale_hours"]
+    if age > limit_h * 3600:
+        ping_heartbeat(hb, "/fail", http=http)
+        if not was_stale:
+            notify("Polestar data is stale",
+                   f"no data from the Polestar API for {age // 3600} h (limit {limit_h} h)",
+                   url=n_url, http=http)
+        return True
+
+    ping_heartbeat(hb, "", http=http)
+    if was_stale:
+        notify("Polestar data is flowing again", "the collector is polling normally", url=n_url, http=http)
+    return False
+
+
 def main():
+    from .collect import DB_PATH, connect
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--check", action="store_true", help="exit 0 if healthy or before first poll, else 1")
+    args = ap.parse_args()
+
     age = age_seconds(connect(DB_PATH))
+    if args.check:
+        if age is None:
+            sys.exit(0)
+        limit_h = config.load()["alerts"]["stale_hours"]
+        sys.exit(0 if age <= limit_h * 3600 else 1)
     print("none" if age is None else age)
 
 

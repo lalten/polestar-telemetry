@@ -21,13 +21,16 @@ PATHS = {
 }
 
 
+DEFAULT_ENDPOINT = "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token"
+
+
 class PolestarClient:
     def __init__(self, base_url=None, client_id=None, secret=None, http=None):
         load_dotenv()
-        self.base = (base_url or os.environ["M2M_ENDPOINT"]).rstrip("/").removesuffix("/token")
+        self.base = (base_url or os.environ.get("M2M_ENDPOINT") or DEFAULT_ENDPOINT).rstrip("/").removesuffix("/token")
         self.client_id = client_id or os.environ["APP_ID"]
         self.secret = secret or os.environ["SECRET"]
-        self.account_id = os.environ.get("ACCOUNT_ID", self.client_id)
+        self.account_id = os.environ.get("ACCOUNT_ID") or self.client_id
         self.http = http or httpx.Client(timeout=30)
         self._token = None
         self._expires = 0.0
