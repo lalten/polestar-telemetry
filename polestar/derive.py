@@ -7,14 +7,19 @@ integrating reported charging power.
 from bisect import bisect_left
 from contextlib import closing
 import json
-import os
 
 import pandas as pd
 
 from . import config
 from .insights import DRIVING_MODES
 
-BATTERY_KWH = float(os.environ.get("BATTERY_KWH", 78))  # usable; unverified for this variant
+BATTERY_KWH = config.DEFAULT_BATTERY_KWH  # usable capacity default (kWh); tests may monkeypatch this
+
+
+def default_battery_kwh(cfg=None):
+    if BATTERY_KWH != config.DEFAULT_BATTERY_KWH:
+        return float(BATTERY_KWH)
+    return float((cfg if cfg is not None else config.load())["battery_kwh"])
 MIN_KM_FOR_ENERGY = 3      # SoC moves in 1 % steps (~0.8 kWh): shorter trips get no energy estimate
 MAX_TRIP_HOURS_FOR_ENERGY = 12  # longer driving windows usually mean a missed stop event / telemetry gap
 MAX_SOC_GAIN_PCT = 10      # downhill regen can gain SoC; larger gains signal an unrecorded charge
@@ -170,7 +175,8 @@ def trips(odometer, battery, location=None, availability=None, battery_kwh=None)
         charge_times = sorted(pd.to_datetime(b.loc[b["charging"], "at"], utc=True).astype("datetime64[ns, UTC]"))
         same_reading = pd.Series((start_at.notna() & end_at.notna() & (end_at <= start_at)).to_numpy(), index=t.index)
         charged = pd.Series(_has_charging_between(charge_times, start_at, end_at), index=t.index)
-    t["kwh"] = (t["soc_start"] - t["soc_end"]) / 100 * (battery_kwh or BATTERY_KWH)
+    kwh = float(battery_kwh) if battery_kwh is not None else default_battery_kwh()
+    t["kwh"] = (t["soc_start"] - t["soc_end"]) / 100 * kwh
     t["kwh_per_100km"] = t["kwh"] / t["km"] * 100
     bad_energy = (
         (t["km"] < MIN_KM_FOR_ENERGY)
@@ -195,6 +201,7 @@ def charge_sessions(battery, battery_kwh=None):
     gap = b["time"].diff().dt.total_seconds() > CHARGE_GAP_S
     sid = (charging.ne(charging.shift()) | gap).cumsum()
     rows = []
+    kwh_cap = float(battery_kwh) if battery_kwh is not None else default_battery_kwh()
     for _, g in b[charging].groupby(sid[charging]):
         first = g.index[0]
         # We only know when charging began if a non-charging reading precedes it without a long silence.
@@ -211,7 +218,7 @@ def charge_sessions(battery, battery_kwh=None):
             "minutes": (g["time"].iloc[-1] - g["time"].iloc[0]).total_seconds() / 60,
             "soc_start": soc.iloc[0],
             "soc_end": soc.iloc[-1],
-            "kwh_from_soc": (soc.iloc[-1] - soc.iloc[0]) / 100 * (battery_kwh or BATTERY_KWH),
+            "kwh_from_soc": (soc.iloc[-1] - soc.iloc[0]) / 100 * kwh_cap,
             "kwh_from_power": kwh_power,
             "peak_kw": power.max(),
             "type": types.mode().iloc[0].removeprefix("CHARGING_TYPE_") if not types.empty else None,

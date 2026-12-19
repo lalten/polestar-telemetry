@@ -24,7 +24,7 @@ run = "uv run python -m polestar.collect --loop"
 
 [tasks.app]
 description = "Run the dashboard"
-run = "uv run streamlit run app.py"
+run = "uv run python -m polestar.serve"
 
 [tasks.report]
 description = "Development only: write a report (default: last week; --period ID) into the LOCAL database (data/telemetry.db), not the deployed stack. On a deployed stack use the Report tab or docker compose exec collector python -m polestar.report"

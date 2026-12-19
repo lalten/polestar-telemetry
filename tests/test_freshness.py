@@ -121,3 +121,27 @@ def test_check_cli_exit_code(tmp_path, monkeypatch, last_ok, expected_code):
     with pytest.raises(SystemExit) as exc:
         freshness.main()
     assert exc.value.code == expected_code
+
+
+def test_alert_urls_from_toml_and_env_override(db, tmp_path, monkeypatch, recorder):
+    from polestar import config
+
+    make, calls = recorder
+    set_last_ok(db, 0)
+    cfg_path = tmp_path / "c.toml"
+    cfg_path.write_text(f"""
+[alerts]
+stale_hours = 1
+heartbeat_url = "{HB}"
+notify_url = "{NTFY}"
+""")
+    monkeypatch.setenv("CONFIG_PATH", str(cfg_path))
+    monkeypatch.delenv("ALERTS_HEARTBEAT_URL", raising=False)
+    monkeypatch.delenv("ALERTS_NOTIFY_URL", raising=False)
+    freshness.check_and_notify(db, config.load(), was_stale=False, now=2 * 3600, http=make())
+    assert [(m, u) for m, u, _, _ in calls] == [("GET", f"{HB}/fail"), ("POST", NTFY)]
+
+    calls.clear()
+    monkeypatch.setenv("ALERTS_NOTIFY_URL", "https://ntfy-env.test/topic")
+    freshness.notify("Hi", "Body", http=make())
+    assert [(m, u) for m, u, _, _ in calls] == [("POST", "https://ntfy-env.test/topic")]

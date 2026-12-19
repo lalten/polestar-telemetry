@@ -1,36 +1,66 @@
 # Copy to config.toml (gitignored) and adjust. Re-read on every poll: no restart needed.
-# Override path with CONFIG_PATH; `--interval` / `--interval-active` on the collector win over this file.
+# Every setting below has a matching environment variable (env > config.toml > defaults).
+# Override the path to this file with CONFIG_PATH; `--interval` / `--interval-active` on the collector win over both.
+# Secrets (Polestar credentials, alert URLs, LLM API keys) are supported here, though .env is recommended —
+# especially in Docker where /data/config.toml is shared between collector and app.
+# See docs/configuration.md for the full 1-to-1 reference table.
 
-# vin = "..."                 # optional: pick one car when the account has more than one (or set POLESTAR_VIN)
-# timezone = "Europe/Paris"   # for time-of-use tariffs and weekly reports (default Europe/Paris)
+# db_path = "data/telemetry.db"   # env: DB_PATH (Docker image sets /data/telemetry.db)
+# timezone = "Europe/Paris"       # env: TIMEZONE (falls back to ambient OS TZ, then Europe/Paris)
+# battery_kwh = 78.0              # env: BATTERY_KWH (usable capacity for energy estimates)
+
+# [polestar]
+# app_id = ""                     # env: POLESTAR_APP_ID (recommended in .env)
+# secret = ""                     # env: POLESTAR_SECRET (recommended in .env)
+# account_id = ""                 # env: POLESTAR_ACCOUNT_ID (defaults to app_id)
+# m2m_endpoint = "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token"   # env: POLESTAR_M2M_ENDPOINT
+# vin = ""                        # env: POLESTAR_VIN (pick one car when the account has more than one)
 
 [poll]
-interval = 300          # seconds between polls when parked/idle or AC charging
-interval_active = 60    # seconds while driving or DC charging (~8.9 h active/day under 10,000/day limit)
+interval = 300                    # env: POLL_INTERVAL (seconds between polls when parked/idle or AC charging)
+interval_active = 60              # env: POLL_INTERVAL_ACTIVE (seconds while driving or DC charging)
 
 [service]
-warn_days = 30     # dashboard warning when service is due within this many days...
-warn_km = 1500     # ...or this many km
+warn_days = 30                    # env: SERVICE_WARN_DAYS (warning when service is due within this many days...)
+warn_km = 1500                    # env: SERVICE_WARN_KM (...or this many km)
 
 [alerts]
-stale_hours = 6      # stale-data health check and alerts trigger after no API data for this long
+stale_hours = 6                   # env: ALERTS_STALE_HOURS (stale-data check and alerts threshold)
+# heartbeat_url = ""              # env: ALERTS_HEARTBEAT_URL (recommended in .env)
+# notify_url = ""                 # env: ALERTS_NOTIFY_URL (recommended in .env)
+
+# [backup]
+# dir = "/data/backups"           # env: BACKUP_DIR (Docker Compose defaults to /data/backups)
+# keep = 14                       # env: BACKUP_KEEP (0 disables automatic backups)
+# interval_hours = 24             # env: BACKUP_INTERVAL_HOURS
 
 # [auth]
-# admins = ["you@example.com"]   # bootstrap OIDC admins (or set ADMIN_EMAILS); cannot be removed in the UI
+# admins = ["you@example.com"]    # env: AUTH_ADMINS (comma-separated bootstrap OIDC admins; cannot be removed in UI)
+# OIDC sign-in: all five keys are required, else the dashboard blocks access. Secrets recommended in .env.
+# redirect_uri = "https://<your-dashboard-host>/oauth2callback"                 # env: AUTH_REDIRECT_URI
+# cookie_secret = ""              # env: AUTH_COOKIE_SECRET (run: openssl rand -base64 32)
+# client_id = ""                  # env: AUTH_CLIENT_ID
+# client_secret = ""              # env: AUTH_CLIENT_SECRET
+# server_metadata_url = "https://<your-idp>/.well-known/openid-configuration"  # env: AUTH_SERVER_METADATA_URL
 
 [co2]
-# g_per_kwh = 60    # grid carbon intensity; enables CO2 figures in the Insights tab
+# g_per_kwh = 60                  # env: CO2_G_PER_KWH (grid carbon intensity; enables CO2 figures in Insights)
 
 [report]
-enabled = true                  # false turns the report integration off: no Report tab, no scheduled reports
-timezone = "Europe/Paris"       # weeks run Monday to Sunday in this timezone
-# provider = "anthropic"        # anthropic, openai, gemini, mistral, xai (omit to auto-detect from API key in .env)
-# model = "claude-sonnet-5-5"   # optional; defaults to the provider's default model
-# base_url = ""                 # optional; custom endpoint (e.g. OpenAI-compatible proxy or local server)
+enabled = true                    # env: REPORT_ENABLED (false hides the Report tab and skips scheduled reports)
+# provider = "anthropic"          # env: REPORT_PROVIDER (anthropic, openai, gemini, mistral, xai; auto-detected if omitted)
+# model = "claude-sonnet-5-5"     # env: REPORT_MODEL (defaults to the provider's default model)
+# base_url = ""                   # env: REPORT_BASE_URL (custom endpoint, e.g. OpenAI-compatible proxy or local server)
+# anthropic_api_key = ""          # env: REPORT_ANTHROPIC_API_KEY (recommended in .env)
+# openai_api_key = ""             # env: REPORT_OPENAI_API_KEY (recommended in .env)
+# gemini_api_key = ""             # env: REPORT_GEMINI_API_KEY (recommended in .env)
+# mistral_api_key = ""            # env: REPORT_MISTRAL_API_KEY (recommended in .env)
+# xai_api_key = ""                # env: REPORT_XAI_API_KEY (recommended in .env)
 
 [pricing]
-# default_price_per_kwh = 0.25   # for charges away from any listed location; unset = cost unknown
+# default_price_per_kwh = 0.25    # env: PRICING_DEFAULT_PRICE_PER_KWH (charges away from listed locations)
 
+# Locations can also be set via the LOCATIONS env var as a JSON array of objects.
 [[location]]
 name = "Home"
 lat = 0.0
@@ -63,5 +93,5 @@ price_per_kwh = 0.20
 # PM2.5 limits for the Air tab, in the unit the car reports (assumed ug/m3). Defaults follow the WHO 2021 guidelines
 # (5 annual, 15 over 24 hours): up to "good" is Good, up to "moderate" is Moderate, above is High.
 # [air]
-# good = 5
-# moderate = 15
+# good = 5                        # env: AIR_GOOD
+# moderate = 15                   # env: AIR_MODERATE

@@ -1,18 +1,23 @@
 """OIDC authentication, bootstrap admin(s), and SQLite user allowlist.
 
-Streamlit handles OpenID Connect sign-in (`st.login`, `st.logout`, `st.user`)
-from `[auth]` in `secrets.toml`. Without `[auth]`, the dashboard refuses
-access (fail closed). Only bootstrap admins (`ADMIN_EMAILS` / `[auth] admins`)
-and emails stored in the `users` table may view the dashboard; admins may edit
-costs, place labels, reports, and users."""
+Streamlit handles OpenID Connect sign-in (`st.login`, `st.logout`, `st.user`).
+The OIDC settings come from `AUTH_*` env vars or `[auth]` in config.toml like
+every other setting; `polestar.serve` writes them to a temporary 0600 Streamlit
+secrets file at startup, so there is no user-managed secrets.toml. Without all
+OIDC keys, the dashboard refuses access (fail closed). Only bootstrap admins
+(`AUTH_ADMINS` / `[auth] admins`) and emails stored in the `users` table may
+view the dashboard; admins may edit costs, place labels, reports, and users."""
 import datetime as dt
+import json
 import os
+import tempfile
 from contextlib import closing
 
 from . import config
 from .collect import connect
 
 MAX_EMAIL = 254
+OIDC_KEYS = ("redirect_uri", "cookie_secret", "client_id", "client_secret", "server_metadata_url")
 
 
 def normalize_email(email):
@@ -34,10 +39,39 @@ def validate_email(email):
 
 
 def configured():
-    """True when `[auth]` is configured in Streamlit secrets.toml."""
+    """True when OIDC `[auth]` is fully configured in Streamlit's runtime secrets."""
     from streamlit.auth_util import get_secrets_auth_section
 
-    return bool(get_secrets_auth_section())
+    sec = get_secrets_auth_section()
+    return bool(sec) and all(sec.get(k) for k in OIDC_KEYS)
+
+
+def oidc_config(cfg=None):
+    """The OIDC settings as a dict when all of OIDC_KEYS are set, else None (fail closed)."""
+    acfg = (cfg if cfg is not None else config.load())["auth"]
+    values = {k: acfg.get(k) for k in OIDC_KEYS}
+    return values if all(values.values()) else None
+
+
+def render_streamlit_secrets(cfg=None):
+    """Streamlit secrets TOML with only the `[auth]` OIDC table (empty when not fully configured)."""
+    oidc = oidc_config(cfg)
+    if oidc is None:
+        return ""
+    return "[auth]\n" + "".join(f"{k} = {json.dumps(oidc[k], ensure_ascii=False)}\n" for k in OIDC_KEYS)
+
+
+def write_streamlit_secrets(cfg=None, directory=None):
+    """Write the rendered secrets to a private (0600) temp file and return its path."""
+    fd, path = tempfile.mkstemp(prefix="polestar-streamlit-secrets-", suffix=".toml", dir=directory)
+    try:
+        os.chmod(path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(render_streamlit_secrets(cfg))
+    except BaseException:
+        os.unlink(path)
+        raise
+    return path
 
 
 def bootstrap_admins(cfg=None):

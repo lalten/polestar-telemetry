@@ -1,26 +1,59 @@
-"""Optional config.toml: poll intervals and priced locations (see config.example.toml)."""
+"""Optional config.toml and matching environment variables (env > config.toml > defaults)."""
 import datetime as dt
+import json
 import math
 import os
 import tomllib
 
 DEFAULT_PATH = "config.toml"
-DEFAULTS = {"interval": 300, "interval_active": 60, "radius_m": 150}
+DEFAULT_DB_PATH = "data/telemetry.db"
+DEFAULT_BATTERY_KWH = 78.0
+DEFAULT_RADIUS_M = 150
+DEFAULT_M2M_ENDPOINT = "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token"
+
+DEFAULTS = {"interval": 300, "interval_active": 60, "radius_m": DEFAULT_RADIUS_M}
+POLESTAR_DEFAULTS = {
+    "app_id": None,
+    "secret": None,
+    "account_id": None,
+    "m2m_endpoint": DEFAULT_M2M_ENDPOINT,
+    "vin": None,
+}
 REPORT_DEFAULTS = {
     "enabled": True,
     "timezone": "Europe/Paris",
     "provider": None,
     "model": None,
     "base_url": None,
+    "anthropic_api_key": None,
+    "openai_api_key": None,
+    "gemini_api_key": None,
+    "mistral_api_key": None,
+    "xai_api_key": None,
 }
 SERVICE_DEFAULTS = {"warn_days": 30, "warn_km": 1500}
-ALERT_DEFAULTS = {"stale_hours": 6}
+ALERT_DEFAULTS = {"stale_hours": 6, "heartbeat_url": None, "notify_url": None}
+BACKUP_DEFAULTS = {"dir": None, "keep": 14, "interval_hours": 24}
+AUTH_DEFAULTS = {
+    "admins": [],
+    "redirect_uri": None,
+    "cookie_secret": None,
+    "client_id": None,
+    "client_secret": None,
+    "server_metadata_url": None,
+}
 AIR_DEFAULTS = {"good": 5, "moderate": 15}   # PM2.5 limits (assumed ug/m3), after the WHO 2021 annual and 24-hour guidelines
+
+
+def _clean_str(value):
+    if value is None:
+        return None
+    return str(value).strip() or None
 
 
 def _env_str(name, default=None):
     v = os.environ.get(name, "").strip()
-    return v or default
+    return v or _clean_str(default)
 
 
 def _env_int(name, default):
@@ -30,7 +63,9 @@ def _env_int(name, default):
 
 def _env_float(name, default):
     v = _env_str(name)
-    return float(v) if v is not None else default
+    if v is not None:
+        return float(v)
+    return float(default) if default is not None else None
 
 
 def _env_num(name, default):
@@ -50,6 +85,20 @@ def _env_bool(name, default):
     if low in ("0", "false", "no", "off"):
         return False
     raise ValueError(f"invalid boolean for {name}: {v!r}")
+
+
+def _env_locations(name, default):
+    v = _env_str(name)
+    if v is not None:
+        try:
+            locs = json.loads(v)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"invalid JSON for {name}: {e}") from e
+        if not isinstance(locs, list) or not all(isinstance(item, dict) for item in locs):
+            raise ValueError(f"{name} must be a JSON array of location objects")
+    else:
+        locs = default or []
+    return [{"radius_m": DEFAULT_RADIUS_M, **loc} for loc in locs]
 
 
 def _normalize_emails(values):
@@ -79,25 +128,43 @@ def load(path=None):
             raw = tomllib.load(f)
     except FileNotFoundError:
         raw = {}
+    polestar = {**POLESTAR_DEFAULTS, **raw.get("polestar", {})}
     poll = {**DEFAULTS, **raw.get("poll", {})}
     report = {**REPORT_DEFAULTS, **raw.get("report", {})}
     service = {**SERVICE_DEFAULTS, **raw.get("service", {})}
     alerts = {**ALERT_DEFAULTS, **raw.get("alerts", {})}
+    backup = {**BACKUP_DEFAULTS, **raw.get("backup", {})}
+    auth = {**AUTH_DEFAULTS, **raw.get("auth", {})}
     air = {**AIR_DEFAULTS, **raw.get("air", {})}
     ambient_tz = (_env_str("TZ") or "").lstrip(":") or None
-    tz = (_env_str("POLESTAR_TIMEZONE") or raw.get("timezone") or raw.get("report", {}).get("timezone")
-          or ambient_tz or REPORT_DEFAULTS["timezone"])
+    tz = _env_str("TIMEZONE") or _clean_str(raw.get("timezone")) or ambient_tz or REPORT_DEFAULTS["timezone"]
+    polestar_cfg = {
+        "app_id": _env_str("POLESTAR_APP_ID", polestar["app_id"]),
+        "secret": _env_str("POLESTAR_SECRET", polestar["secret"]),
+        "account_id": _env_str("POLESTAR_ACCOUNT_ID", polestar["account_id"]),
+        "m2m_endpoint": _env_str("POLESTAR_M2M_ENDPOINT", polestar["m2m_endpoint"]) or DEFAULT_M2M_ENDPOINT,
+        "vin": _env_str("POLESTAR_VIN", polestar["vin"]),
+    }
+    raw_battery = raw.get("battery_kwh")
+    battery_kwh = _env_float("BATTERY_KWH", raw_battery if raw_battery is not None else DEFAULT_BATTERY_KWH)
     return {
-        "vin": _env_str("POLESTAR_VIN") or (raw.get("vin") or "").strip() or None,
+        "db_path": _env_str("DB_PATH", raw.get("db_path")) or DEFAULT_DB_PATH,
+        "battery_kwh": battery_kwh,
+        "vin": polestar_cfg["vin"],
+        "polestar": polestar_cfg,
         "timezone": tz,
         "interval": _env_int("POLL_INTERVAL", poll["interval"]),
         "interval_active": _env_int("POLL_INTERVAL_ACTIVE", poll["interval_active"]),
         "report": {
-            **report,
             "enabled": _env_bool("REPORT_ENABLED", report["enabled"]),
             "provider": _env_str("REPORT_PROVIDER", report["provider"]),
             "model": _env_str("REPORT_MODEL", report["model"]),
             "base_url": _env_str("REPORT_BASE_URL", report["base_url"]),
+            "anthropic_api_key": _env_str("REPORT_ANTHROPIC_API_KEY", report["anthropic_api_key"]),
+            "openai_api_key": _env_str("REPORT_OPENAI_API_KEY", report["openai_api_key"]),
+            "gemini_api_key": _env_str("REPORT_GEMINI_API_KEY", report["gemini_api_key"]),
+            "mistral_api_key": _env_str("REPORT_MISTRAL_API_KEY", report["mistral_api_key"]),
+            "xai_api_key": _env_str("REPORT_XAI_API_KEY", report["xai_api_key"]),
             "timezone": tz,
         },
         "co2_g_per_kwh": _env_float("CO2_G_PER_KWH", raw.get("co2", {}).get("g_per_kwh")),
@@ -106,24 +173,34 @@ def load(path=None):
             "warn_km": _env_int("SERVICE_WARN_KM", service["warn_km"]),
         },
         "alerts": {
-            "stale_hours": _env_num("STALE_HOURS", alerts["stale_hours"]),
+            "stale_hours": _env_num("ALERTS_STALE_HOURS", alerts["stale_hours"]),
+            "heartbeat_url": _env_str("ALERTS_HEARTBEAT_URL", alerts["heartbeat_url"]),
+            "notify_url": _env_str("ALERTS_NOTIFY_URL", alerts["notify_url"]),
+        },
+        "backup": {
+            "dir": _env_str("BACKUP_DIR", backup["dir"]),
+            "keep": _env_int("BACKUP_KEEP", backup["keep"]),
+            "interval_hours": _env_num("BACKUP_INTERVAL_HOURS", backup["interval_hours"]),
         },
         "auth": {
-            "admins": _env_emails("ADMIN_EMAILS", raw.get("auth", {}).get("admins", [])),
+            "admins": _env_emails("AUTH_ADMINS", auth["admins"]),
+            "redirect_uri": _env_str("AUTH_REDIRECT_URI", auth["redirect_uri"]),
+            "cookie_secret": _env_str("AUTH_COOKIE_SECRET", auth["cookie_secret"]),
+            "client_id": _env_str("AUTH_CLIENT_ID", auth["client_id"]),
+            "client_secret": _env_str("AUTH_CLIENT_SECRET", auth["client_secret"]),
+            "server_metadata_url": _env_str("AUTH_SERVER_METADATA_URL", auth["server_metadata_url"]),
         },
         "air": {
             "good": _env_num("AIR_GOOD", air["good"]),
             "moderate": _env_num("AIR_MODERATE", air["moderate"]),
         },
-        "default_price": _env_float("DEFAULT_PRICE_PER_KWH", raw.get("pricing", {}).get("default_price_per_kwh")),
-        "locations": [
-            {"radius_m": DEFAULTS["radius_m"], **loc} for loc in raw.get("location", [])
-        ],
+        "default_price": _env_float("PRICING_DEFAULT_PRICE_PER_KWH", raw.get("pricing", {}).get("default_price_per_kwh")),
+        "locations": _env_locations("LOCATIONS", raw.get("location", [])),
     }
 
 
 def resolve_vin(db, vin=None):
-    """Explicit vin, else configured vin (`POLESTAR_VIN` / `config.toml`), else the first VIN in `snapshots`."""
+    """Explicit vin, else configured vin (`POLESTAR_VIN` / `[polestar] vin`), else the first VIN in `snapshots`."""
     v = vin or load()["vin"]
     if v:
         return v

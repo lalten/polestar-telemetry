@@ -11,7 +11,8 @@ from polestar.collect import connect, store
 VIN = "TESTVIN0123456789"
 TZ = ZoneInfo("Europe/Paris")
 KEY_VARS = (
-    "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "MISTRAL_API_KEY", "XAI_API_KEY",
+    "REPORT_ANTHROPIC_API_KEY", "REPORT_OPENAI_API_KEY", "REPORT_GEMINI_API_KEY",
+    "REPORT_MISTRAL_API_KEY", "REPORT_XAI_API_KEY",
     "REPORT_ENABLED", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL",
 )
 
@@ -159,7 +160,7 @@ def test_report_store_roundtrip(db):
     [
         (
             "anthropic",
-            "ANTHROPIC_API_KEY",
+            "REPORT_ANTHROPIC_API_KEY",
             "https://api.anthropic.com/v1/messages",
             "x-api-key",
             "sk-ant-test",
@@ -168,7 +169,7 @@ def test_report_store_roundtrip(db):
         ),
         (
             "openai",
-            "OPENAI_API_KEY",
+            "REPORT_OPENAI_API_KEY",
             "https://api.openai.com/v1/chat/completions",
             "authorization",
             "Bearer sk-oai-test",
@@ -177,7 +178,7 @@ def test_report_store_roundtrip(db):
         ),
         (
             "gemini",
-            "GEMINI_API_KEY",
+            "REPORT_GEMINI_API_KEY",
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent",
             "x-goog-api-key",
             "gem-test",
@@ -186,7 +187,7 @@ def test_report_store_roundtrip(db):
         ),
         (
             "mistral",
-            "MISTRAL_API_KEY",
+            "REPORT_MISTRAL_API_KEY",
             "https://api.mistral.ai/v1/chat/completions",
             "authorization",
             "Bearer mis-test",
@@ -195,7 +196,7 @@ def test_report_store_roundtrip(db):
         ),
         (
             "xai",
-            "XAI_API_KEY",
+            "REPORT_XAI_API_KEY",
             "https://api.x.ai/v1/chat/completions",
             "authorization",
             "Bearer xai-test",
@@ -245,14 +246,19 @@ def test_generate_each_provider(db, monkeypatch, provider, env_var, expected_url
     assert len(calls) == 2
 
 
-def test_gemini_accepts_google_api_key(monkeypatch):
-    monkeypatch.setenv("GOOGLE_API_KEY", "goog-test")
-    prov, mod, key, url = report.resolve_provider()
-    assert (prov, mod, key, url) == ("gemini", "gemini-4-hydrogen", "goog-test", None)
+def test_api_keys_from_toml_and_env_override(tmp_path, monkeypatch):
+    cfg = tmp_path / "c.toml"
+    cfg.write_text('[report]\nopenai_api_key = "toml-oai"\n')
+    monkeypatch.setenv("CONFIG_PATH", str(cfg))
+    assert report.has_api_key() is True
+    assert report.resolve_provider() == ("openai", "gpt-6.2-sol", "toml-oai", None)
+
+    monkeypatch.setenv("REPORT_OPENAI_API_KEY", "env-oai")
+    assert report.resolve_provider() == ("openai", "gpt-6.2-sol", "env-oai", None)
 
 
 def test_custom_base_url_override(db, monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-proxy")
+    monkeypatch.setenv("REPORT_OPENAI_API_KEY", "sk-proxy")
     calls = []
 
     def handler(req):
@@ -267,11 +273,11 @@ def test_custom_base_url_override(db, monkeypatch):
 
 
 def test_resolve_provider_errors_and_explicit_selection(monkeypatch):
-    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
+    with pytest.raises(RuntimeError, match="REPORT_ANTHROPIC_API_KEY"):
         report.resolve_provider()
 
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-1")
-    monkeypatch.setenv("OPENAI_API_KEY", "oai-1")
+    monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-1")
+    monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-1")
     with pytest.raises(RuntimeError, match="multiple report API keys"):
         report.resolve_provider()
 
@@ -280,7 +286,7 @@ def test_resolve_provider_errors_and_explicit_selection(monkeypatch):
     with pytest.raises(RuntimeError, match="unknown report provider"):
         report.resolve_provider(provider="nonexistent")
 
-    with pytest.raises(RuntimeError, match="MISTRAL_API_KEY is not set"):
+    with pytest.raises(RuntimeError, match="REPORT_MISTRAL_API_KEY is not set"):
         report.resolve_provider(provider="mistral")
 
 
@@ -300,7 +306,7 @@ def test_retries_on_429_and_503(monkeypatch):
 
 def test_http_error_and_empty_response_raise_without_leaking_key(db, monkeypatch):
     secret = "sk-super-secret-value"
-    monkeypatch.setenv("OPENAI_API_KEY", secret)
+    monkeypatch.setenv("REPORT_OPENAI_API_KEY", secret)
     bad = _mock_http(lambda req: httpx.Response(401, json={"error": {"message": f"bad key {secret}".replace(secret, "invalid")}}))
     with pytest.raises(RuntimeError, match="HTTP 401") as exc_info:
         report.generate(db, "2026-W20", http=bad)
@@ -321,7 +327,7 @@ def test_cli_check(monkeypatch, capsys):
         report.main()
     assert "no report API key found" in str(exc_info.value)
 
-    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    monkeypatch.setenv("REPORT_GEMINI_API_KEY", "gem-key")
     report.main()
     assert capsys.readouterr().out.strip() == "gemini/gemini-4-hydrogen"
 
@@ -406,16 +412,16 @@ def test_periods_with_data_returns_newest_first():
 
 def test_provider_status(monkeypatch):
     label, err = report.provider_status()
-    assert label is None and "ANTHROPIC_API_KEY" in err
+    assert label is None and "REPORT_ANTHROPIC_API_KEY" in err
     secret = "sk-ant-never-leak"
-    monkeypatch.setenv("ANTHROPIC_API_KEY", secret)
+    monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", secret)
     label, err = report.provider_status()
     assert label == "anthropic/claude-sonnet-5-5" and err is None
     assert secret not in label
 
 
 def test_run_period_generates_and_clears_failure(db, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
     report.record_failure(db, "2026-W20", "old error")
     calls = []
 
@@ -436,7 +442,7 @@ def test_run_period_generates_and_clears_failure(db, monkeypatch):
 
 
 def test_run_period_data_gate_skips_empty_period(db, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
     calls = []
     http = _mock_http(lambda req: (calls.append(req), httpx.Response(200, json={}))[1])
     res = report.run_period(db, "2026-W25", http=http)
@@ -445,7 +451,7 @@ def test_run_period_data_gate_skips_empty_period(db, monkeypatch):
 
 
 def test_run_period_failures_preserve_existing_and_record_new(db, monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
+    monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
     bad = _mock_http(lambda req: httpx.Response(500, json={"error": {"message": "boom"}}))
     monkeypatch.setattr(report.time, "sleep", lambda _: None)
 
@@ -462,11 +468,11 @@ def test_run_period_failures_preserve_existing_and_record_new(db, monkeypatch):
 
 
 def test_run_due_runs_due_and_continues_on_failure(db, monkeypatch):
-    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
+    with pytest.raises(RuntimeError, match="REPORT_ANTHROPIC_API_KEY"):
         report.run_due(db, now=dt.datetime(2026, 7, 2, 9))
     assert report.latest_failure(db) is None
 
-    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
+    monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
     monkeypatch.setattr(report.time, "sleep", lambda _: None)
     # Add data in W21 so two periods are due (W20 and W21); add an older stored report (W19).
     n = 200
@@ -521,7 +527,7 @@ def test_maybe_run_scheduled_gates_runs_once_daily_and_notifies(db, monkeypatch)
 
     # Disabled via [report] enabled = false
     monkeypatch.setenv("REPORT_ENABLED", "false")
-    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
+    monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
     assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 9, 0, tzinfo=TZ), notify=notify) is None
     monkeypatch.delenv("REPORT_ENABLED")
 
@@ -534,13 +540,13 @@ def test_maybe_run_scheduled_gates_runs_once_daily_and_notifies(db, monkeypatch)
     assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 8, 14, tzinfo=TZ), notify=notify) is None
 
     # No API key: silent skip (does not notify or mark last_run_date)
-    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.delenv("REPORT_OPENAI_API_KEY")
     assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 8, 15, tzinfo=TZ), notify=notify) is None
     assert notes == [] and report.effective_schedule(db)["last_run_date"] is None
 
     # Misconfigured provider (two keys, no provider): notifies once and records last_run_date
-    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
+    monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
     out_err = report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 8, 15, tzinfo=TZ), notify=notify)
     assert out_err and "multiple report API keys" in out_err["error"]
     assert len(notes) == 1 and notes[0][0] == "Polestar report failed"
@@ -549,7 +555,7 @@ def test_maybe_run_scheduled_gates_runs_once_daily_and_notifies(db, monkeypatch)
     assert len(notes) == 1
 
     # Next day with one key: generates due W20
-    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.delenv("REPORT_ANTHROPIC_API_KEY")
     http = _mock_http(lambda req: httpx.Response(200, json={"choices": [{"message": {"content": "## Scheduled W20"}}]}))
     out = report.maybe_run_scheduled(
         db, config.load(), now=dt.datetime(2026, 5, 21, 8, 15, tzinfo=TZ),

@@ -13,8 +13,14 @@ from . import backup, config, freshness
 from .client import DOMAINS, PolestarClient, parse_retry_after
 from .derive import CHARGING_STATES
 
-DB_PATH = os.environ.get("DB_PATH", "data/telemetry.db")
+DB_PATH = None  # optional override (primarily for tests); normally resolved via config.load()["db_path"]
 MAX_BACKOFF = 3600  # 1 hour cap for exponential backoff across 429 poll cycles
+
+
+def db_path(cfg=None):
+    if DB_PATH is not None:
+        return DB_PATH
+    return (cfg if cfg is not None else config.load())["db_path"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS snapshots (
@@ -81,7 +87,8 @@ CREATE TABLE IF NOT EXISTS users (
 """
 
 
-def connect(path=DB_PATH):
+def connect(path=None):
+    path = db_path() if path is None else path
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     db = sqlite3.connect(path, timeout=30)
     db.execute("PRAGMA journal_mode=WAL")  # collector writes while the dashboard reads
@@ -248,16 +255,22 @@ def run(client, db, interval=None, interval_active=None, once=False):
         if last_freshness == 0.0 or mono - last_freshness >= 300:
             stale = freshness.check_and_notify(db, cfg, stale)
             last_freshness = mono
-        backup_dir = os.environ.get("BACKUP_DIR", "")
+        bcfg = cfg["backup"]
+        backup_dir = bcfg["dir"]
         if backup_dir:
-            keep = int(os.environ.get("BACKUP_KEEP", "14"))
-            interval_h = float(os.environ.get("BACKUP_INTERVAL_HOURS", "24"))
-            if keep > 0 and os.path.exists(DB_PATH) and backup.is_due(backup_dir, interval_hours=interval_h):
+            keep = bcfg["keep"]
+            interval_h = bcfg["interval_hours"]
+            path = db_path(cfg)
+            if keep > 0 and os.path.exists(path) and backup.is_due(backup_dir, interval_hours=interval_h):
                 try:
-                    out, _ = backup.backup_db(DB_PATH, backup_dir, keep=keep)
+                    out, _ = backup.backup_db(path, backup_dir, keep=keep)
                     print(stamp, "backup written:", out.name, flush=True)
                 except (OSError, sqlite3.Error) as e:
-                    freshness.notify("Polestar backup failed", f"database backup failed ({type(e).__name__})")
+                    freshness.notify(
+                        "Polestar backup failed",
+                        f"database backup failed ({type(e).__name__})",
+                        url=cfg["alerts"]["notify_url"],
+                    )
         try:
             from . import report
             rep = report.maybe_run_scheduled(db, cfg, notify=freshness.notify)

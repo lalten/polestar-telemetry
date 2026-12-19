@@ -99,3 +99,31 @@ def test_is_due(tmp_path):
     os.utime(p, (now - 3600, now - 3600))
     assert backup.is_due(dest, interval_hours=24, now=now) is False
     assert backup.is_due(dest, interval_hours=1, now=now) is True
+
+
+def test_backup_main_uses_toml_and_env_precedence(tmp_path, monkeypatch):
+    from polestar import collect
+
+    db_path = tmp_path / "telemetry.db"
+    make_db(db_path).close()
+    toml_dest = tmp_path / "toml-backups"
+    env_dest = tmp_path / "env-backups"
+    cfg_path = tmp_path / "c.toml"
+    cfg_path.write_text(f"""
+db_path = "{db_path}"
+[backup]
+dir = "{toml_dest}"
+keep = 2
+""")
+    monkeypatch.setattr(collect, "DB_PATH", None)
+    monkeypatch.setenv("CONFIG_PATH", str(cfg_path))
+    monkeypatch.delenv("DB_PATH", raising=False)
+    monkeypatch.delenv("BACKUP_DIR", raising=False)
+    monkeypatch.delenv("BACKUP_KEEP", raising=False)
+    monkeypatch.setattr("sys.argv", ["backup"])
+    backup.main()
+    assert len(list(toml_dest.glob("telemetry-*.db.gz"))) == 1
+
+    monkeypatch.setenv("BACKUP_DIR", str(env_dest))
+    backup.main()
+    assert len(list(env_dest.glob("telemetry-*.db.gz"))) == 1

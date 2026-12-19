@@ -1,39 +1,82 @@
 # Configuration
 
+Every application setting can be configured in **both** environment variables (or `.env`) and `config.toml`.
+
+**Precedence:** explicit CLI/function argument > environment variable > `config.toml` > built-in default.
+
+- Empty or whitespace-only environment variables fall back to `config.toml`, then the default.
+- For `timezone`, ambient OS `TZ` is checked between `config.toml` and the built-in default (`Europe/Paris`).
+- `config.toml` is re-read on every poll (and on dashboard reload), so edits apply without a restart.
+- Secrets (Polestar credentials, alert URLs, LLM API keys) are accepted in both places, but **`.env` is recommended** — especially in Docker, where `/data/config.toml` is shared between `collector` and `app`.
+
+## Complete reference (`config.toml` ↔ environment variable)
+
+| `config.toml` | Environment variable | Type | Default | Notes |
+|---|---|---|---|---|
+| `db_path` | `DB_PATH` | `str` | `"data/telemetry.db"` | Docker image sets `/data/telemetry.db` |
+| `timezone` | `TIMEZONE` | `str` | `"Europe/Paris"` | Ambient OS `TZ` sits below `config.toml` |
+| `battery_kwh` | `BATTERY_KWH` | `float` | `78.0` | Usable battery capacity for energy estimates (unverified) |
+| `[[location]]` | `LOCATIONS` | JSON array | `[]` | Array of location objects (`name`, `lat`, `lon`, `radius_m`, `price_per_kwh`, optional `session_fee`, `tariff`) |
+| `[polestar] app_id` | `POLESTAR_APP_ID` | `str` | unset | Portal **Client ID** (recommended in `.env`) |
+| `[polestar] secret` | `POLESTAR_SECRET` | `str` | unset | Portal **Client secret** (recommended in `.env`) |
+| `[polestar] account_id` | `POLESTAR_ACCOUNT_ID` | `str` | `app_id` | Portal **Account ID**, sent as `x-client-id` |
+| `[polestar] m2m_endpoint` | `POLESTAR_M2M_ENDPOINT` | `str` | EU Data Portal token URL | May end in `/token` |
+| `[polestar] vin` | `POLESTAR_VIN` | `str` | unset | Pick one car when the account has more than one; skips `/v1/vehicles` |
+| `[poll] interval` | `POLL_INTERVAL` | `int` | `300` | Seconds when idle or AC charging (`--interval` wins) |
+| `[poll] interval_active` | `POLL_INTERVAL_ACTIVE` | `int` | `60` | Seconds while driving or DC charging (`--interval-active` wins) |
+| `[service] warn_days` | `SERVICE_WARN_DAYS` | `int` | `30` | Service-due warning threshold (days) |
+| `[service] warn_km` | `SERVICE_WARN_KM` | `int` | `1500` | Service-due warning threshold (km) |
+| `[alerts] stale_hours` | `ALERTS_STALE_HOURS` | `int \| float` | `6` | Stale-data health check and alert threshold |
+| `[alerts] heartbeat_url` | `ALERTS_HEARTBEAT_URL` | `str` | unset | Healthchecks.io ping URL (recommended in `.env`) |
+| `[alerts] notify_url` | `ALERTS_NOTIFY_URL` | `str` | unset | ntfy-style notification URL (recommended in `.env`) |
+| `[backup] dir` | `BACKUP_DIR` | `str` | unset | Docker Compose defaults to `/data/backups` |
+| `[backup] keep` | `BACKUP_KEEP` | `int` | `14` | Backups kept (`0` disables automatic backups) |
+| `[backup] interval_hours` | `BACKUP_INTERVAL_HOURS` | `int \| float` | `24` | Hours between automatic backups |
+| `[auth] admins` | `AUTH_ADMINS` | `list[str]` / CSV | `[]` | Bootstrap OIDC admin email(s); cannot be removed in the UI |
+| `[auth] redirect_uri` | `AUTH_REDIRECT_URI` | `str` | unset | OIDC callback, `https://<host>/oauth2callback` |
+| `[auth] cookie_secret` | `AUTH_COOKIE_SECRET` | `str` | unset | Signs the login cookie (`openssl rand -base64 32`; recommended in `.env`) |
+| `[auth] client_id` | `AUTH_CLIENT_ID` | `str` | unset | OIDC client ID |
+| `[auth] client_secret` | `AUTH_CLIENT_SECRET` | `str` | unset | OIDC client secret (recommended in `.env`) |
+| `[auth] server_metadata_url` | `AUTH_SERVER_METADATA_URL` | `str` | unset | `https://<idp>/.well-known/openid-configuration` |
+| `[co2] g_per_kwh` | `CO2_G_PER_KWH` | `float` | unset | Grid carbon intensity; enables CO2 figures in Insights |
+| `[air] good` | `AIR_GOOD` | `int \| float` | `5` | PM2.5 "Good" upper limit (assumed µg/m³, WHO 2021) |
+| `[air] moderate` | `AIR_MODERATE` | `int \| float` | `15` | PM2.5 "Moderate" upper limit (assumed µg/m³, WHO 2021) |
+| `[report] enabled` | `REPORT_ENABLED` | `bool` | `true` | `false` hides the Report tab and skips scheduled reports |
+| `[report] provider` | `REPORT_PROVIDER` | `str` | auto | `anthropic`, `openai`, `gemini`, `mistral`, or `xai` |
+| `[report] model` | `REPORT_MODEL` | `str` | provider default | Optional model override |
+| `[report] base_url` | `REPORT_BASE_URL` | `str` | unset | Optional custom endpoint (e.g. OpenAI-compatible proxy) |
+| `[report] anthropic_api_key` | `REPORT_ANTHROPIC_API_KEY` | `str` | unset | Anthropic API key (recommended in `.env`) |
+| `[report] openai_api_key` | `REPORT_OPENAI_API_KEY` | `str` | unset | OpenAI API key (recommended in `.env`) |
+| `[report] gemini_api_key` | `REPORT_GEMINI_API_KEY` | `str` | unset | Google Gemini API key (recommended in `.env`) |
+| `[report] mistral_api_key` | `REPORT_MISTRAL_API_KEY` | `str` | unset | Mistral API key (recommended in `.env`) |
+| `[report] xai_api_key` | `REPORT_XAI_API_KEY` | `str` | unset | xAI API key (recommended in `.env`) |
+| `[pricing] default_price_per_kwh` | `PRICING_DEFAULT_PRICE_PER_KWH` | `float` | unset | Price for charges away from any listed location |
+
+**Env-only bootstrap / Docker Compose variables:**
+
+- `CONFIG_PATH` — path to `config.toml` (default `config.toml`; `/data/config.toml` in Docker).
+- `BIND_ADDR` — dashboard bind address (default `127.0.0.1`).
+- `PORT` — host port for the dashboard (default `8501`).
+- `DATA_DIR` — Docker volume name or host directory mounted at `/data` (default `telemetry`).
+- `PUID`, `PGID` — container user/group IDs (default `10001`).
+
 ## Credentials (`.env`, never committed)
 
-Register for API access on the [Polestar Data Portal](https://data-portal.polestar.com/) (a developer account under the EU Data Act, tied to a Polestar ID that is linked to your car; [terms](https://www.polestar.com/ie/legal/terms-conditions/data-portal)). Create a credential there. It gives you three values, which go into `.env`:
+Register for API access on the [Polestar Data Portal](https://data-portal.polestar.com/) (a developer account under the EU Data Act, tied to a Polestar ID that is linked to your car; [terms](https://www.polestar.com/ie/legal/terms-conditions/data-portal)). Create a credential there. It gives you three values: Client ID, Client secret and Account ID. They go into `.env` as `POLESTAR_APP_ID`, `POLESTAR_SECRET` and `POLESTAR_ACCOUNT_ID` (or under `[polestar]` in `config.toml`).
 
-It gives you three values: Client ID, Client secret and Account ID. They go into `.env` as `APP_ID`, `SECRET` and `ACCOUNT_ID` (table below).
+`POLESTAR_M2M_ENDPOINT` is the token URL of the API's server (defaults to `https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token`, see [`api.json`](../api.json)). The app asks for the read-only `pdp-telemetry/*` and `pdp-charging/*` scopes on its own, so there is nothing to select. Keep `.env` out of git (it is ignored) and treat the secret like a password. [evcc](https://docs.evcc.io/en/vehicles/polestar) documents the same three values.
 
-`M2M_ENDPOINT` is the token URL of the API's server (defaults to `https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token`, see [`api.json`](../api.json)). The app asks for the read-only `pdp-telemetry/*` and `pdp-charging/*` scopes on its own, so there is nothing to select. Keep the secret out of git (`.env` is ignored) and treat it like a password. [evcc](https://docs.evcc.io/en/vehicles/polestar) documents the same three values.
-
-| Variable | Portal label | Meaning |
-|---|---|---|
-| `M2M_ENDPOINT` | | Optional token URL (defaults to EU Data Portal endpoint; may end in `/token`) |
-| `APP_ID` | Client ID | API client ID |
-| `SECRET` | Client secret | API client secret |
-| `ACCOUNT_ID` | Account ID | Sent as the `x-client-id` header (defaults to `APP_ID` when unset or empty) |
-| `ANTHROPIC_API_KEY` | | Optional API key for period reports via Anthropic |
-| `OPENAI_API_KEY` | | Optional API key for period reports via OpenAI |
-| `GEMINI_API_KEY` | | Optional API key for period reports via Google Gemini (`GOOGLE_API_KEY` is also accepted) |
-| `MISTRAL_API_KEY` | | Optional API key for period reports via Mistral |
-| `XAI_API_KEY` | | Optional API key for period reports via xAI |
-| `ADMIN_EMAILS` | | Optional comma-separated bootstrap admin email(s) for OIDC authentication (also configurable via `[auth] admins` in `config.toml`); see [Access](deployment.md#access-and-the-login-page) |
-
-Optional environment variables: `DB_PATH` (default `data/telemetry.db`, `/data/telemetry.db` in Docker), `CONFIG_PATH` (default `config.toml`, `/data/config.toml` in Docker), `BATTERY_KWH` (usable capacity used for energy estimates, default 78, unverified), `POLESTAR_VIN` (pick one car when the account has more than one; also skips `/v1/vehicles` calls), `BIND_ADDR` (address the dashboard binds to, default `127.0.0.1`), `PORT` (host port for the dashboard, default `8501`), `DATA_DIR` (Docker volume name or host directory mounted at `/data`, default `telemetry`), `PUID` and `PGID` (container user/group IDs, default `10001`), `REPORT_ENABLED` (`true`/`false`), `REPORT_PROVIDER` (`anthropic`, `openai`, `gemini`, `mistral` or `xai`), `REPORT_MODEL` (optional model override), `REPORT_BASE_URL` (optional custom endpoint), `NOTIFY_URL` (ntfy-style failure/recovery notifications, see [Stale-data alert](deployment.md#stale-data-alert-and-health-checks)), `HEARTBEAT_URL` (Healthchecks.io ping URL for the collector), `BACKUP_DIR` (default `/data/backups` in Docker), `BACKUP_KEEP` (number of automatic backups kept, default `14`; `0` disables automatic backups), `BACKUP_INTERVAL_HOURS` (hours between automatic backups, default `24`).
+For dashboard OIDC sign-in, set the five `AUTH_*` provider keys (or `[auth]` in `config.toml`) and bootstrap admins via `AUTH_ADMINS` or `[auth] admins`; see [Access](deployment.md#access-and-the-login-page). There is no separate `secrets.toml` to manage.
 
 ## `config.toml`
 
 Personal and gitignored; copy [`config.example.toml`](../config.example.toml). It is re-read on every poll, so edits apply without a restart.
 
-- **Polling:** `[poll] interval` and `interval_active` are the seconds between polls when idle or AC charging and while driving or DC charging (defaults 300 and 60; overridden by `POLL_INTERVAL` / `POLL_INTERVAL_ACTIVE` or the collector flags `--interval` / `--interval-active`). See [API rate limits and polling](#api-rate-limits-and-polling).
-- **Locations and prices:** one `[[location]]` per place with `name`, `lat`, `lon`, `radius_m` and `price_per_kwh`. A charge session is priced by the position the car last reported before it started.
+- **Locations and prices:** one `[[location]]` per place with `name`, `lat`, `lon`, `radius_m` and `price_per_kwh` (or set `LOCATIONS` as a JSON array of objects). A charge session is priced by the position the car last reported before it started.
   - Optional `[[location.tariff]]` sub-tables give time-of-use pricing: `from`, `to`, `price_per_kwh` and an optional `days` list such as `["sat", "sun"]`. Windows may cross midnight, and `from = to` means the whole day. Each reading interval of a session is priced separately.
   - Optional `session_fee` is a fixed amount added once to each charging session at that place.
-  - `[pricing] default_price_per_kwh` covers charges away from any listed place. When unset, the cost there is unknown.
-- **Clock:** a top-level `timezone` (default `Europe/Paris`) sets the time shown in the dashboard and the clock for tariffs and weeks. The server containers run in UTC, so this matters.
-- **Other tables:** `[auth]` has `admins` (bootstrap OIDC admin email list, overridden by `ADMIN_EMAILS`; provider credentials go in `/data/secrets.toml` or `.streamlit/secrets.toml`). `[report]` has `enabled` (default `true`; `false` hides the Report tab and skips scheduled reports), `timezone`, `provider` (`anthropic`, `openai`, `gemini`, `mistral` or `xai`; auto-detected when exactly one API key is set in `.env`), `model` (optional; defaults to the provider's default model) and `base_url` (optional custom endpoint, e.g. an OpenAI-compatible proxy). `[service]` has `warn_days` and `warn_km` for the service-due warning. `[alerts]` has `stale_hours` (default 6), the limit for the [stale-data alert](deployment.md#stale-data-alert). `[air]` has `good` and `moderate`, the PM2.5 limits for the Air tab (defaults 5 and 15, after the WHO 2021 guidelines; the unit is assumed to be µg/m³). `[co2]` has `g_per_kwh`, which enables CO2 figures in Insights.
+  - `[pricing] default_price_per_kwh` (env: `PRICING_DEFAULT_PRICE_PER_KWH`) covers charges away from any listed place. When unset, the cost there is unknown.
+- **Clock:** a top-level `timezone` (env: `TIMEZONE`, default `Europe/Paris`) sets the time shown in the dashboard and the clock for tariffs and period reports. The server containers run in UTC, so this matters.
 
 ## API rate limits and polling
 
@@ -44,7 +87,7 @@ The [Polestar Data Portal](https://data-portal.polestar.com/) API credentials ov
 - No historical data access
 - No freshness guarantees
 
-Each poll cycle makes **14 requests** (one per telemetry and charging domain; `GET /v1/vehicles` is cached for 24 hours and skipped entirely when `POLESTAR_VIN` is set), which caps polling at **714 cycles/day** shared across every client using the same account credentials (for example `evcc` or Home Assistant). On HTTP `429`, the collector stops the current cycle immediately and applies exponential backoff across cycles (respecting `Retry-After`).
+Each poll cycle makes **14 requests** (one per telemetry and charging domain; `GET /v1/vehicles` is cached for 24 hours and skipped entirely when `POLESTAR_VIN` / `[polestar] vin` is set), which caps polling at **714 cycles/day** shared across every client using the same account credentials (for example `evcc` or Home Assistant). On HTTP `429`, the collector stops the current cycle immediately and applies exponential backoff across cycles (respecting `Retry-After`).
 
 The daily cap is the binding limit. With the default `300` / `60` intervals, a single client stays under 10,000 requests/day up to just under 9 hours (~8.9 h) of active driving or DC charging per day. AC charging uses `POLL_INTERVAL` (idle), so overnight AC charges do not consume active polling budget; only long road trips (more than ~8.9 h of driving and DC charging in one day) can cross that threshold, where raising `POLL_INTERVAL_ACTIVE` to 90–120 s provides more headroom.
 
