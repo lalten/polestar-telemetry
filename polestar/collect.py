@@ -72,17 +72,6 @@ CREATE TABLE IF NOT EXISTS poll_status (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     last_ok REAL NOT NULL           -- epoch seconds of the last poll that fetched data from the API
 );
-
-CREATE VIEW IF NOT EXISTS readings AS
-SELECT b.vin, b.ts,
-       json_extract(b.payload, '$.batteryChargeLevelPercentage') AS soc_pct,
-       json_extract(b.payload, '$.estimatedDistanceToEmptyKm') AS range_km,
-       json_extract(b.payload, '$.chargingStatusV2') AS charging_status,
-       json_extract(b.payload, '$.chargingType') AS charging_type,
-       json_extract(b.payload, '$.chargingPowerWatts') AS charging_power_w,
-       json_extract(b.payload, '$.chargingCurrentAmps') AS charging_current_a,
-       json_extract(b.payload, '$.averageEnergyConsumptionKwhPer100Km') AS avg_kwh_100km
-FROM snapshots b WHERE b.domain = 'battery';
 """
 
 

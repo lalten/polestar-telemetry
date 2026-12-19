@@ -8,7 +8,7 @@ import streamlit.testing.v1.local_script_runner as lsr
 from streamlit.testing.v1 import AppTest
 
 from tests import synthetic_db
-from polestar import admin, collect, costs, derive, place_labels, report
+from polestar import admin, collect, costs, derive, path, report
 
 
 @pytest.fixture(scope="module")
@@ -220,12 +220,12 @@ def test_place_labels_need_the_admin_password_then_can_be_set_and_removed(app, d
     next(b for b in at.button if b.label == "Save label").click().run()
     assert not at.exception
     with collect.connect(demo_db) as db:
-        assert list(place_labels.load(db).values()) == ["Gym"]
+        assert list(path.load_labels(db).values()) == ["Gym"]
     assert any(o.startswith("Gym (") for o in at.selectbox(key="path_label_pick").options)     # the label replaced the automatic name
     next(b for b in at.button if b.label == "Remove label").click().run()
     assert not at.exception
     with collect.connect(demo_db) as db:
-        assert place_labels.load(db) == {}
+        assert path.load_labels(db) == {}
 
 
 def test_timezone_change_refreshes_dashboard(app, demo_db, tmp_path, monkeypatch):

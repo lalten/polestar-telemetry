@@ -5,6 +5,7 @@ started and where it parked. The trail is therefore gentle curves between stops,
 
 Places are the parked positions, named after the locations in config.toml when they fall inside one, and
 otherwise grouped into "Place 1", "Place 2" and so on."""
+import datetime as dt
 import math
 from contextlib import closing
 
@@ -13,13 +14,14 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from . import admin, config, place_labels, theme
+from . import admin, config, theme
 from .collect import connect
 from .views import admin_gate, admin_lock_button, empty, rgba, table
 
 CLUSTER_M = 150          # parked positions closer than this (and outside any configured location) are one place
 MAX_DAYS = 60            # the day scrubber holds one Plotly frame per day, so keep it light
 SHORT_HISTORY_DAYS = 14
+LABEL_MAX_LEN = 40
 
 
 def haversine_m(lat1, lon1, lat2, lon2):
@@ -30,6 +32,31 @@ def haversine_m(lat1, lon1, lat2, lon2):
 
 def seed_key(lat, lon):
     return f"{lat:.4f},{lon:.4f}"
+
+
+def load_labels(db):
+    """{seed key: label} of every named place."""
+    return dict(db.execute("SELECT seed, label FROM place_labels"))
+
+
+def set_label(db, seed, label):
+    """Name the place, replacing an earlier label.
+
+    Keyed by the position that started the group (seed_key), not its displayed place number."""
+    label = " ".join(str(label).split())
+    if not label:
+        raise ValueError("the label cannot be empty")
+    if len(label) > LABEL_MAX_LEN:
+        raise ValueError(f"the label can have at most {LABEL_MAX_LEN} characters")
+    db.execute("INSERT OR REPLACE INTO place_labels (seed, label, updated_at) VALUES (?,?,?)",
+               (seed, label, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")))
+    db.commit()
+
+
+def clear_label(db, seed):
+    """Drop a label: the place goes back to its automatic name."""
+    db.execute("DELETE FROM place_labels WHERE seed = ?", (seed,))
+    db.commit()
 
 
 def label_positions(location, cfg, saved=None):
@@ -265,19 +292,19 @@ def edit_labels(seeds, saved, arrivals, db_path):
                             format_func=lambda n: f"{n} ({int(arrivals.get(n, 0))} arrivals)")
         seed = seeds[name]
         c1, c2, c3 = st.columns([2, 1, 1], vertical_alignment="bottom")
-        text = c1.text_input("Label", value=saved.get(seed, ""), key=f"path_label_{seed}", max_chars=place_labels.MAX_LEN,
+        text = c1.text_input("Label", value=saved.get(seed, ""), key=f"path_label_{seed}", max_chars=LABEL_MAX_LEN,
                              help="A name for this place, such as Gym or Parents. It replaces the automatic name here.")
         if c2.button("Save label", key="path_label_save", width="stretch") and admin.unlocked(st.session_state):
             try:
                 with closing(connect(db_path)) as wdb:
-                    place_labels.set_label(wdb, seed, text)
+                    set_label(wdb, seed, text)
             except ValueError as e:
                 st.error(str(e))
             else:
                 st.rerun()
         if c3.button("Remove label", key="path_label_clear", width="stretch", disabled=seed not in saved) and admin.unlocked(st.session_state):
             with closing(connect(db_path)) as wdb:
-                place_labels.clear(wdb, seed)
+                clear_label(wdb, seed)
             st.session_state.pop(f"path_label_{seed}", None)
             st.rerun()
         admin_lock_button("path")

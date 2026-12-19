@@ -14,17 +14,6 @@ erDiagram
         TEXT received_at
         TEXT payload "the raw JSON event"
     }
-    readings {
-        TEXT vin
-        REAL ts
-        REAL soc_pct
-        REAL range_km
-        TEXT charging_status
-        TEXT charging_type
-        REAL charging_power_w
-        REAL charging_current_a
-        REAL avg_kwh_100km
-    }
     poll_status {
         INTEGER id PK "always 1"
         REAL last_ok "epoch seconds of the last successful poll"
@@ -64,14 +53,13 @@ erDiagram
         TEXT updated_at
     }
 
-    snapshots ||--o{ readings : "view: domain = battery"
     reports |o..o| report_failures : "same week; a stored report clears the failure"
     snapshots }o..o| session_costs : "derived charge session starts at start_ts"
     snapshots }o..o| session_locations : "derived charge session starts at start_ts"
     snapshots }o..o| place_labels : "derived place starts at seed"
 ```
 
-Solid lines are real (the `readings` view selects from `snapshots`). Dotted lines are conventions kept by the code, not foreign keys: SQLite is not asked to enforce them.
+Dotted lines are conventions kept by the code, not foreign keys: SQLite is not asked to enforce them.
 
 ## Tables
 
@@ -84,9 +72,7 @@ Solid lines are real (the `readings` view selects from `snapshots`). Dotted line
 | `report_schedule` | collector scheduler and dashboard, behind the admin password (`report.py`) | Optional admin override for the daily automatic report check (`enabled`, `run_time`) and the local `last_run_date`. |
 | `session_costs` | dashboard, behind the admin password (`costs.py`) | What you actually paid for a charge session, which replaces the tariff estimate. |
 | `session_locations` | dashboard, behind the admin password (`costs.py`) | Where a charge session really was, which replaces the detected place: a `config.toml` location name (priced with its tariff and fee) or any other label (priced at the default price). |
-| `place_labels` | dashboard, behind the admin password (`place_labels.py`) | A name for a place the Path tab grouped automatically. |
-
-`readings` is a convenience view over the battery snapshots for ad-hoc SQL. The dashboard does not use it.
+| `place_labels` | dashboard, behind the admin password (`path.py`) | A name for a place the Path tab grouped automatically. |
 
 ## Snapshot domains
 
