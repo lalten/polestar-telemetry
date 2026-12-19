@@ -1,4 +1,5 @@
 """Optional config.toml and matching environment variables (env > config.toml > defaults)."""
+
 import datetime as dt
 import json
 import math
@@ -42,7 +43,10 @@ AUTH_DEFAULTS = {
     "client_secret": None,
     "server_metadata_url": None,
 }
-AIR_DEFAULTS = {"good": 5, "moderate": 15}   # PM2.5 limits (assumed ug/m3), after the WHO 2021 annual and 24-hour guidelines
+AIR_DEFAULTS = {
+    "good": 5,
+    "moderate": 15,
+}  # PM2.5 limits (assumed ug/m3), after the WHO 2021 annual and 24-hour guidelines
 
 
 def _clean_str(value):
@@ -194,7 +198,9 @@ def load(path=None):
             "good": _env_num("AIR_GOOD", air["good"]),
             "moderate": _env_num("AIR_MODERATE", air["moderate"]),
         },
-        "default_price": _env_float("PRICING_DEFAULT_PRICE_PER_KWH", raw.get("pricing", {}).get("default_price_per_kwh")),
+        "default_price": _env_float(
+            "PRICING_DEFAULT_PRICE_PER_KWH", raw.get("pricing", {}).get("default_price_per_kwh")
+        ),
         "locations": _env_locations("LOCATIONS", raw.get("location", [])),
     }
 
@@ -263,8 +269,9 @@ def cheapest_price(loc, local_dt=None):
 
     With `local_dt`, only tariffs that apply on that weekday count, so a weekend-only rate is not offered
     as an alternative to a weekday charge (you cannot move a Tuesday charge to Saturday)."""
-    prices = [loc["price_per_kwh"]] + [t["price_per_kwh"] for t in loc.get("tariff", [])
-                                      if local_dt is None or _applies(t, local_dt)]
+    prices = [loc["price_per_kwh"]] + [
+        t["price_per_kwh"] for t in loc.get("tariff", []) if local_dt is None or _applies(t, local_dt)
+    ]
     return min(prices)
 
 

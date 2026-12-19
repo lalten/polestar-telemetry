@@ -11,15 +11,21 @@ from polestar.collect import connect, store
 VIN = "TESTVIN0123456789"
 TZ = ZoneInfo("Europe/Paris")
 KEY_VARS = (
-    "REPORT_ANTHROPIC_API_KEY", "REPORT_OPENAI_API_KEY", "REPORT_GEMINI_API_KEY",
-    "REPORT_MISTRAL_API_KEY", "REPORT_XAI_API_KEY",
-    "REPORT_ENABLED", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL",
+    "REPORT_ANTHROPIC_API_KEY",
+    "REPORT_OPENAI_API_KEY",
+    "REPORT_GEMINI_API_KEY",
+    "REPORT_MISTRAL_API_KEY",
+    "REPORT_XAI_API_KEY",
+    "REPORT_ENABLED",
+    "REPORT_PROVIDER",
+    "REPORT_MODEL",
+    "REPORT_BASE_URL",
 )
 
 
 @pytest.fixture(autouse=True)
 def no_personal_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "none.toml"))   # defaults only, never the real config.toml
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "none.toml"))  # defaults only, never the real config.toml
     monkeypatch.setattr(report, "load_dotenv", lambda: None)
     for var in KEY_VARS:
         monkeypatch.delenv(var, raising=False)
@@ -43,15 +49,30 @@ def db(tmp_path):
     n = 0
     # 2026-W20 = Mon 11 May .. Sun 17 May. One 30 km trip (6 % SoC) on Tue 12 May, one charge on Wed 13 May.
     for k in range(7):
-        n += 1; snap(d, n, "odometer", epoch(12, 7, 5 * k), odometerMeters=5_000_000 + 5_000 * k)
-    n += 1; snap(d, n, "availability", epoch(12, 7), usageMode="USAGE_MODE_DRIVING")
-    n += 1; snap(d, n, "availability", epoch(12, 7, 30), usageMode="USAGE_MODE_INACTIVE")
-    n += 1; snap(d, n, "battery", epoch(12, 7), batteryChargeLevelPercentage=70, chargingStatusV2="CHARGING_STATUS_V2_IDLE")
-    n += 1; snap(d, n, "battery", epoch(12, 8), batteryChargeLevelPercentage=64, chargingStatusV2="CHARGING_STATUS_V2_IDLE")
+        n += 1
+        snap(d, n, "odometer", epoch(12, 7, 5 * k), odometerMeters=5_000_000 + 5_000 * k)
+    n += 1
+    snap(d, n, "availability", epoch(12, 7), usageMode="USAGE_MODE_DRIVING")
+    n += 1
+    snap(d, n, "availability", epoch(12, 7, 30), usageMode="USAGE_MODE_INACTIVE")
+    n += 1
+    snap(d, n, "battery", epoch(12, 7), batteryChargeLevelPercentage=70, chargingStatusV2="CHARGING_STATUS_V2_IDLE")
+    n += 1
+    snap(d, n, "battery", epoch(12, 8), batteryChargeLevelPercentage=64, chargingStatusV2="CHARGING_STATUS_V2_IDLE")
     for k in range(5):
-        n += 1; snap(d, n, "battery", epoch(13, 23, 15 * k), batteryChargeLevelPercentage=64 + 4 * k,
-                     chargingStatusV2="CHARGING_STATUS_V2_CHARGING", chargingPowerWatts=7000, chargingType="CHARGING_TYPE_AC")
-    n += 1; snap(d, n, "location", epoch(12, 6), coordinate={"latitude": 50.1234, "longitude": 3.5678})
+        n += 1
+        snap(
+            d,
+            n,
+            "battery",
+            epoch(13, 23, 15 * k),
+            batteryChargeLevelPercentage=64 + 4 * k,
+            chargingStatusV2="CHARGING_STATUS_V2_CHARGING",
+            chargingPowerWatts=7000,
+            chargingType="CHARGING_TYPE_AC",
+        )
+    n += 1
+    snap(d, n, "location", epoch(12, 6), coordinate={"latitude": 50.1234, "longitude": 3.5678})
     d.commit()
     return d
 
@@ -71,7 +92,11 @@ def test_period_ids_for_every_kind():
     assert stats.bounds("2026-12") == ("month", dt.date(2026, 12, 1), dt.date(2027, 1, 1))
     assert stats.bounds("2026-Q4") == ("quarter", dt.date(2026, 10, 1), dt.date(2027, 1, 1))
     assert stats.bounds("2026") == ("year", dt.date(2026, 1, 1), dt.date(2027, 1, 1))
-    assert stats.previous("2026-01") == "2025-12" and stats.previous("2026-Q1") == "2025-Q4" and stats.previous("2026") == "2025"
+    assert (
+        stats.previous("2026-01") == "2025-12"
+        and stats.previous("2026-Q1") == "2025-Q4"
+        and stats.previous("2026") == "2025"
+    )
     now = dt.datetime(2026, 11, 25, 9)
     assert [stats.last_full(k, now) for k in stats.KINDS] == ["2026-W47", "2026-10", "2026-Q3", "2025"]
     # on the first day of a quarter the one that just ended is due
@@ -103,7 +128,7 @@ def test_reports_are_listed_by_kind_and_due_skips_stored_ones(db):
     assert [r["week"] for r in report.list_reports(db, "month")] == ["2026-05"]
     report.record_failure(db, "2026-06", "failed while generating the report")
     assert report.latest_failure(db, "week") is None and report.latest_failure(db, "month")["week"] == "2026-06"
-    assert report.due(db, dt.datetime(2026, 7, 2, 9)) == []   # Q2 is stored; W26, June and 2025 have no data
+    assert report.due(db, dt.datetime(2026, 7, 2, 9)) == []  # Q2 is stored; W26, June and 2025 have no data
 
 
 def test_weekly_stats_contents_and_privacy(db):
@@ -117,7 +142,7 @@ def test_weekly_stats_contents_and_privacy(db):
 
 
 def test_weekly_stats_use_a_manual_cost(db):
-    assert stats.summary(db, "2026-W20")["charging"]["cost_eur"] is None          # no price configured: unknown
+    assert stats.summary(db, "2026-W20")["charging"]["cost_eur"] is None  # no price configured: unknown
     costs.set_cost(db, int(epoch(13, 23)), 6.4)
     s = stats.summary(db, "2026-W20")["charging"]
     assert s["cost_eur"] == 6.4 and s["potential_saving_eur"] == 0
@@ -126,7 +151,7 @@ def test_weekly_stats_use_a_manual_cost(db):
 def test_failure_is_recorded_shown_until_a_report_exists_and_then_cleared(db):
     assert report.latest_failure(db) is None
     report.record_failure(db, "2026-W21", "failed while generating the report (exit 1)")
-    report.record_failure(db, "2026-W21", "failed while storing the report (exit 1)")     # a later run replaces it
+    report.record_failure(db, "2026-W21", "failed while storing the report (exit 1)")  # a later run replaces it
     got = report.latest_failure(db)
     assert got["week"] == "2026-W21" and "storing" in got["error"] and got["failed_at"].endswith("+00:00")
     report.store(db, "2026-W21", "## ok", {"week": "2026-W21"}, "anthropic/claude-sonnet-5-5")
@@ -182,7 +207,11 @@ def test_report_store_roundtrip(db):
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent",
             "x-goog-api-key",
             "gem-test",
-            {"candidates": [{"content": {"parts": [{"thought": True, "text": "internal"}, {"text": "## Fake week\n- ok"}]}}]},
+            {
+                "candidates": [
+                    {"content": {"parts": [{"thought": True, "text": "internal"}, {"text": "## Fake week\n- ok"}]}}
+                ]
+            },
             "gemini-4-hydrogen",
         ),
         (
@@ -205,7 +234,9 @@ def test_report_store_roundtrip(db):
         ),
     ],
 )
-def test_generate_each_provider(db, monkeypatch, provider, env_var, expected_url, auth_header, expected_auth, resp_json, expected_model):
+def test_generate_each_provider(
+    db, monkeypatch, provider, env_var, expected_url, auth_header, expected_auth, resp_json, expected_model
+):
     monkeypatch.setenv(env_var, expected_auth.removeprefix("Bearer "))
     calls = []
 
@@ -222,11 +253,7 @@ def test_generate_each_provider(db, monkeypatch, provider, env_var, expected_url
     assert req.url.query == b""
     assert req.headers[auth_header] == expected_auth
     body = json.loads(req.content)
-    prompt_text = (
-        body["messages"][0]["content"]
-        if provider != "gemini"
-        else body["contents"][0]["parts"][0]["text"]
-    )
+    prompt_text = body["messages"][0]["content"] if provider != "gemini" else body["contents"][0]["parts"][0]["text"]
     assert '"period_id": "2026-W20"' in prompt_text
     assert VIN not in prompt_text and "50.1234" not in prompt_text and "3.5678" not in prompt_text
     if provider == "anthropic":
@@ -265,7 +292,9 @@ def test_custom_base_url_override(db, monkeypatch):
         calls.append(req)
         return httpx.Response(200, json={"choices": [{"message": {"content": "## Proxy report"}}]})
 
-    md = report.generate(db, "2026-W20", model="my-model", base_url="https://proxy.example/v1/", http=_mock_http(handler))
+    md = report.generate(
+        db, "2026-W20", model="my-model", base_url="https://proxy.example/v1/", http=_mock_http(handler)
+    )
     assert md == "## Proxy report"
     assert str(calls[0].url) == "https://proxy.example/v1/chat/completions"
     assert json.loads(calls[0].content)["model"] == "my-model"
@@ -293,11 +322,13 @@ def test_resolve_provider_errors_and_explicit_selection(monkeypatch):
 def test_retries_on_429_and_503(monkeypatch):
     sleeps = []
     monkeypatch.setattr(report.time, "sleep", sleeps.append)
-    responses = iter([
-        httpx.Response(429, headers={"Retry-After": "999"}, json={"error": {"message": "slow down"}}),
-        httpx.Response(503, json={"error": {"message": "unavailable"}}),
-        httpx.Response(200, json={"choices": [{"message": {"content": "## After retry"}}]}),
-    ])
+    responses = iter(
+        [
+            httpx.Response(429, headers={"Retry-After": "999"}, json={"error": {"message": "slow down"}}),
+            httpx.Response(503, json={"error": {"message": "unavailable"}}),
+            httpx.Response(200, json={"choices": [{"message": {"content": "## After retry"}}]}),
+        ]
+    )
     http = _mock_http(lambda req: next(responses))
     out = report.call_llm("hi", "openai", "gpt-6.2-sol", "secret-key", http=http)
     assert out == "## After retry"
@@ -307,7 +338,9 @@ def test_retries_on_429_and_503(monkeypatch):
 def test_http_error_and_empty_response_raise_without_leaking_key(db, monkeypatch):
     secret = "sk-super-secret-value"
     monkeypatch.setenv("REPORT_OPENAI_API_KEY", secret)
-    bad = _mock_http(lambda req: httpx.Response(401, json={"error": {"message": f"bad key {secret}".replace(secret, "invalid")}}))
+    bad = _mock_http(
+        lambda req: httpx.Response(401, json={"error": {"message": f"bad key {secret}".replace(secret, "invalid")}})
+    )
     with pytest.raises(RuntimeError, match="HTTP 401") as exc_info:
         report.generate(db, "2026-W20", http=bad)
     assert secret not in str(exc_info.value)
@@ -322,6 +355,7 @@ def test_http_error_and_empty_response_raise_without_leaking_key(db, monkeypatch
 
 def test_cli_check(monkeypatch, capsys):
     import sys
+
     monkeypatch.setattr(sys, "argv", ["report", "--check"])
     with pytest.raises(SystemExit) as exc_info:
         report.main()
@@ -341,7 +375,7 @@ def test_list_reports_ignores_invalid_period_ids(db):
 def test_due_skips_periods_without_data(db):
     # W20 has the fixture's trip and charge; W21, June, Q2... the quarter and year have data too, 2025 does not
     now = dt.datetime(2026, 7, 2, 9)
-    assert report.due(db, now) == ["2026-Q2"]                  # W26, June and 2025 hold no trips and no sessions
+    assert report.due(db, now) == ["2026-Q2"]  # W26, June and 2025 hold no trips and no sessions
     assert report.has_data({"driving": {"trips": 0}, "charging": {"sessions": 1}})
     assert not report.has_data({"driving": {"trips": 0}, "charging": {"sessions": 0}})
 
@@ -350,13 +384,17 @@ def test_due_catches_up_missed_weeks_and_retries_failed_periods(db):
     # Add trips in W21 (Tue 19 May) and W22 (Tue 26 May), plus a prior report in W19
     n = 100
     for day in (19, 26):
-        n += 1; snap(db, n, "odometer", epoch(day, 7), odometerMeters=5_100_000 + day * 1000)
-        n += 1; snap(db, n, "odometer", epoch(day, 7, 20), odometerMeters=5_110_000 + day * 1000)
-        n += 1; snap(db, n, "availability", epoch(day, 7), usageMode="USAGE_MODE_DRIVING")
-        n += 1; snap(db, n, "availability", epoch(day, 7, 20), usageMode="USAGE_MODE_INACTIVE")
+        n += 1
+        snap(db, n, "odometer", epoch(day, 7), odometerMeters=5_100_000 + day * 1000)
+        n += 1
+        snap(db, n, "odometer", epoch(day, 7, 20), odometerMeters=5_110_000 + day * 1000)
+        n += 1
+        snap(db, n, "availability", epoch(day, 7), usageMode="USAGE_MODE_DRIVING")
+        n += 1
+        snap(db, n, "availability", epoch(day, 7, 20), usageMode="USAGE_MODE_INACTIVE")
     db.commit()
     report.store(db, "2026-W19", "## w19", {}, "sonnet")
-    now = dt.datetime(2026, 6, 3, 9)                          # Wednesday of W23 -> last full week is W22
+    now = dt.datetime(2026, 6, 3, 9)  # Wednesday of W23 -> last full week is W22
     assert report.due(db, now) == ["2026-W20", "2026-W21", "2026-W22", "2026-05"]
 
     # After W22 is stored, an older failed ended period (W20) is retried; unended (W23) or invalid IDs are skipped
@@ -365,14 +403,16 @@ def test_due_catches_up_missed_weeks_and_retries_failed_periods(db):
     report.record_failure(db, "2026-W20", "timeout")
     report.record_failure(db, "2026-W23", "not ended yet")
     # Seed a legacy row that predates strict period validation.
-    db.execute("INSERT INTO report_failures (week, failed_at, error) "
-               "VALUES ('2026-99', '2026-06-03T09:00:00+00:00', 'bogus')")
+    db.execute(
+        "INSERT INTO report_failures (week, failed_at, error) VALUES ('2026-99', '2026-06-03T09:00:00+00:00', 'bogus')"
+    )
     db.commit()
     assert report.due(db, now) == ["2026-W20"]
 
 
 def test_stats_main_initializes_empty_db(tmp_path, monkeypatch, capsys):
     import sys
+
     p = str(tmp_path / "new" / "stats.db")
     monkeypatch.setattr(stats, "DB_PATH", p)
     monkeypatch.setattr(sys, "argv", ["stats", "--period", "2026-W20"])
@@ -385,13 +425,17 @@ def test_trip_crossing_period_cutoff_does_not_inflate_parked_drain(tmp_path):
     d = connect(str(tmp_path / "cross.db"))
     n = 0
     # Trip starts Sun 17 May 23:45 (2026-W20) and ends Mon 18 May 00:20 (2026-W21).
-    for ts_ep, mode, odo_m in ((epoch(17, 23, 45), "USAGE_MODE_DRIVING", 5_000_000),
-                               (epoch(18, 0, 20), "USAGE_MODE_INACTIVE", 5_020_000)):
-        n += 1; snap(d, n, "availability", ts_ep, usageMode=mode)
-        n += 1; snap(d, n, "odometer", ts_ep, odometerMeters=odo_m)
+    for ts_ep, mode, odo_m in (
+        (epoch(17, 23, 45), "USAGE_MODE_DRIVING", 5_000_000),
+        (epoch(18, 0, 20), "USAGE_MODE_INACTIVE", 5_020_000),
+    ):
+        n += 1
+        snap(d, n, "availability", ts_ep, usageMode=mode)
+        n += 1
+        snap(d, n, "odometer", ts_ep, odometerMeters=odo_m)
     for ts_ep, soc in ((epoch(18, 0, 5), 64), (epoch(18, 0, 25), 58), (epoch(18, 2, 0), 57)):
-        n += 1; snap(d, n, "battery", ts_ep, batteryChargeLevelPercentage=soc,
-                     chargingStatusV2="CHARGING_STATUS_V2_IDLE")
+        n += 1
+        snap(d, n, "battery", ts_ep, batteryChargeLevelPercentage=soc, chargingStatusV2="CHARGING_STATUS_V2_IDLE")
     d.commit()
 
     s = stats.summary(d, "2026-W21")
@@ -401,6 +445,7 @@ def test_trip_crossing_period_cutoff_does_not_inflate_parked_drain(tmp_path):
 
 def test_periods_with_data_returns_newest_first():
     import pandas as pd
+
     trips = pd.DataFrame({"start": pd.to_datetime(["2026-05-12T07:00Z", "2026-05-19T07:00Z"])})
     sessions = pd.DataFrame({"start": pd.to_datetime(["2026-05-13T21:00Z", "2026-06-02T10:00Z"])})
     assert stats.periods_with_data(trips, sessions, "month", TZ) == ["2026-06", "2026-05"]
@@ -476,10 +521,14 @@ def test_run_due_runs_due_and_continues_on_failure(db, monkeypatch):
     monkeypatch.setattr(report.time, "sleep", lambda _: None)
     # Add data in W21 so two periods are due (W20 and W21); add an older stored report (W19).
     n = 200
-    n += 1; snap(db, n, "odometer", epoch(19, 7), odometerMeters=5_100_000)
-    n += 1; snap(db, n, "odometer", epoch(19, 7, 20), odometerMeters=5_110_000)
-    n += 1; snap(db, n, "availability", epoch(19, 7), usageMode="USAGE_MODE_DRIVING")
-    n += 1; snap(db, n, "availability", epoch(19, 7, 20), usageMode="USAGE_MODE_INACTIVE")
+    n += 1
+    snap(db, n, "odometer", epoch(19, 7), odometerMeters=5_100_000)
+    n += 1
+    snap(db, n, "odometer", epoch(19, 7, 20), odometerMeters=5_110_000)
+    n += 1
+    snap(db, n, "availability", epoch(19, 7), usageMode="USAGE_MODE_DRIVING")
+    n += 1
+    snap(db, n, "availability", epoch(19, 7, 20), usageMode="USAGE_MODE_INACTIVE")
     db.commit()
     report.store(db, "2026-W19", "## W19", {"driving": {"trips": 1}}, "openai/gpt-6.2-sol")
 
@@ -498,20 +547,28 @@ def test_run_due_runs_due_and_continues_on_failure(db, monkeypatch):
 
 def test_schedule_state_helpers_preserve_last_run(db):
     assert report.effective_schedule(db) == {
-        "enabled": True, "cadence": "weekly", "last_run_date": None,
+        "enabled": True,
+        "cadence": "weekly",
+        "last_run_date": None,
     }
     report.record_schedule_run(db, dt.date(2026, 5, 20))
     report.set_schedule(db, False, " Monthly ")
     assert report.effective_schedule(db) == {
-        "enabled": False, "cadence": "monthly", "last_run_date": "2026-05-20",
+        "enabled": False,
+        "cadence": "monthly",
+        "last_run_date": "2026-05-20",
     }
     report.record_schedule_run(db, dt.date(2026, 5, 21))
     assert report.effective_schedule(db) == {
-        "enabled": False, "cadence": "monthly", "last_run_date": "2026-05-21",
+        "enabled": False,
+        "cadence": "monthly",
+        "last_run_date": "2026-05-21",
     }
     report.set_schedule(db, True, "YEARLY")
     assert report.effective_schedule(db) == {
-        "enabled": True, "cadence": "yearly", "last_run_date": "2026-05-21",
+        "enabled": True,
+        "cadence": "yearly",
+        "last_run_date": "2026-05-21",
     }
     for bad in ("off", "", None, False, True, 7, "08:15", "hourly", "bogus"):
         with pytest.raises(ValueError, match="invalid report schedule"):
@@ -520,6 +577,7 @@ def test_schedule_state_helpers_preserve_last_run(db):
 
 def test_schedule_migration_adds_cadence_and_defaults_weekly(tmp_path):
     import sqlite3
+
     path = str(tmp_path / "legacy.db")
     with sqlite3.connect(path) as raw:
         raw.execute(
@@ -540,9 +598,13 @@ def test_schedule_migration_adds_cadence_and_defaults_weekly(tmp_path):
         cols = {r[1] for r in migrated.execute("PRAGMA table_info(report_schedule)").fetchall()}
         assert "cadence" in cols and "run_time" not in cols
         assert report.effective_schedule(migrated) == {
-            "enabled": True, "cadence": "weekly", "last_run_date": "2026-05-10",
+            "enabled": True,
+            "cadence": "weekly",
+            "last_run_date": "2026-05-10",
         }
-    fresh_cols = {r[1] for r in connect(str(tmp_path / "fresh.db")).execute("PRAGMA table_info(report_schedule)").fetchall()}
+    fresh_cols = {
+        r[1] for r in connect(str(tmp_path / "fresh.db")).execute("PRAGMA table_info(report_schedule)").fetchall()
+    }
     assert "cadence" in fresh_cols and "run_time" not in fresh_cols
 
 
@@ -564,6 +626,7 @@ def test_schedule_interval_helpers():
 
 def test_maybe_run_scheduled_gates_runs_per_interval_and_notifies(db, monkeypatch):
     from polestar import config
+
     notes = []
 
     def notify(title, msg):
@@ -572,36 +635,56 @@ def test_maybe_run_scheduled_gates_runs_per_interval_and_notifies(db, monkeypatc
     # Disabled via [report] enabled = false
     monkeypatch.setenv("REPORT_ENABLED", "false")
     monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
-    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify) is None
+    assert (
+        report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify)
+        is None
+    )
     monkeypatch.delenv("REPORT_ENABLED")
 
     # Disabled in SQLite report_schedule
     report.set_schedule(db, False, "weekly")
-    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify) is None
+    assert (
+        report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify)
+        is None
+    )
     report.set_schedule(db, True, "weekly")
 
     # No API key: silent skip (does not notify or mark last_run_date)
     monkeypatch.delenv("REPORT_OPENAI_API_KEY")
-    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify) is None
+    assert (
+        report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify)
+        is None
+    )
     assert notes == [] and report.effective_schedule(db)["last_run_date"] is None
 
     # Misconfigured provider (two keys, no provider): notifies once per interval and records last_run_date
     monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
     monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
-    out_err = report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify)
+    out_err = report.maybe_run_scheduled(
+        db, config.load(), now=dt.datetime(2026, 5, 11, 0, 0, tzinfo=TZ), notify=notify
+    )
     assert out_err and "multiple report API keys" in out_err["error"]
     assert len(notes) == 1 and notes[0][0] == "Polestar report failed"
     # Later polls in the same week do not re-run
-    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 18, 0, tzinfo=TZ), notify=notify) is None
-    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 17, 23, 59, tzinfo=TZ), notify=notify) is None
+    assert (
+        report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 11, 18, 0, tzinfo=TZ), notify=notify)
+        is None
+    )
+    assert (
+        report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 17, 23, 59, tzinfo=TZ), notify=notify)
+        is None
+    )
     assert len(notes) == 1
 
     # Next week at 00:00 with one key: generates due W20
     monkeypatch.delenv("REPORT_ANTHROPIC_API_KEY")
     http = _mock_http(lambda req: httpx.Response(200, json={"choices": [{"message": {"content": "## Scheduled W20"}}]}))
     out = report.maybe_run_scheduled(
-        db, config.load(), now=dt.datetime(2026, 5, 18, 0, 0, tzinfo=TZ),
-        notify=notify, http=http,
+        db,
+        config.load(),
+        now=dt.datetime(2026, 5, 18, 0, 0, tzinfo=TZ),
+        notify=notify,
+        http=http,
     )
     assert out["results"][0]["period"] == "2026-W20" and out["results"][0]["status"] == "generated"
     assert report.get(db, "2026-W20")["markdown"] == "## Scheduled W20"
@@ -610,15 +693,22 @@ def test_maybe_run_scheduled_gates_runs_per_interval_and_notifies(db, monkeypatc
     # Generation failure on the next week's boundary notifies without DB data
     monkeypatch.setattr(report.time, "sleep", lambda _: None)
     n = 300
-    n += 1; snap(db, n, "odometer", epoch(20, 7), odometerMeters=5_200_000)
-    n += 1; snap(db, n, "odometer", epoch(20, 7, 20), odometerMeters=5_210_000)
-    n += 1; snap(db, n, "availability", epoch(20, 7), usageMode="USAGE_MODE_DRIVING")
-    n += 1; snap(db, n, "availability", epoch(20, 7, 20), usageMode="USAGE_MODE_INACTIVE")
+    n += 1
+    snap(db, n, "odometer", epoch(20, 7), odometerMeters=5_200_000)
+    n += 1
+    snap(db, n, "odometer", epoch(20, 7, 20), odometerMeters=5_210_000)
+    n += 1
+    snap(db, n, "availability", epoch(20, 7), usageMode="USAGE_MODE_DRIVING")
+    n += 1
+    snap(db, n, "availability", epoch(20, 7, 20), usageMode="USAGE_MODE_INACTIVE")
     db.commit()
     bad = _mock_http(lambda req: httpx.Response(500, json={"error": {"message": "server down"}}))
     out_fail = report.maybe_run_scheduled(
-        db, config.load(), now=dt.datetime(2026, 5, 25, 0, 0, tzinfo=TZ),
-        notify=notify, http=bad,
+        db,
+        config.load(),
+        now=dt.datetime(2026, 5, 25, 0, 0, tzinfo=TZ),
+        notify=notify,
+        http=bad,
     )
     assert out_fail["results"][0]["status"] == "failed"
     assert len(notes) == 2 and "2026-W21" in notes[1][1] and VIN not in notes[1][1]
@@ -627,15 +717,41 @@ def test_maybe_run_scheduled_gates_runs_per_interval_and_notifies(db, monkeypatc
 @pytest.mark.parametrize(
     "cadence,first_run,same_interval,next_interval",
     [
-        ("daily", dt.datetime(2026, 5, 18, 0, 0, tzinfo=TZ), dt.datetime(2026, 5, 18, 23, 59, tzinfo=TZ), dt.datetime(2026, 5, 19, 0, 0, tzinfo=TZ)),
-        ("weekly", dt.datetime(2026, 5, 18, 0, 0, tzinfo=TZ), dt.datetime(2026, 5, 24, 23, 59, tzinfo=TZ), dt.datetime(2026, 5, 25, 0, 0, tzinfo=TZ)),
-        ("monthly", dt.datetime(2026, 5, 1, 0, 0, tzinfo=TZ), dt.datetime(2026, 5, 31, 23, 59, tzinfo=TZ), dt.datetime(2026, 6, 1, 0, 0, tzinfo=TZ)),
-        ("quarterly", dt.datetime(2026, 4, 1, 0, 0, tzinfo=TZ), dt.datetime(2026, 6, 30, 23, 59, tzinfo=TZ), dt.datetime(2026, 7, 1, 0, 0, tzinfo=TZ)),
-        ("yearly", dt.datetime(2026, 1, 1, 0, 0, tzinfo=TZ), dt.datetime(2026, 12, 31, 23, 59, tzinfo=TZ), dt.datetime(2027, 1, 1, 0, 0, tzinfo=TZ)),
+        (
+            "daily",
+            dt.datetime(2026, 5, 18, 0, 0, tzinfo=TZ),
+            dt.datetime(2026, 5, 18, 23, 59, tzinfo=TZ),
+            dt.datetime(2026, 5, 19, 0, 0, tzinfo=TZ),
+        ),
+        (
+            "weekly",
+            dt.datetime(2026, 5, 18, 0, 0, tzinfo=TZ),
+            dt.datetime(2026, 5, 24, 23, 59, tzinfo=TZ),
+            dt.datetime(2026, 5, 25, 0, 0, tzinfo=TZ),
+        ),
+        (
+            "monthly",
+            dt.datetime(2026, 5, 1, 0, 0, tzinfo=TZ),
+            dt.datetime(2026, 5, 31, 23, 59, tzinfo=TZ),
+            dt.datetime(2026, 6, 1, 0, 0, tzinfo=TZ),
+        ),
+        (
+            "quarterly",
+            dt.datetime(2026, 4, 1, 0, 0, tzinfo=TZ),
+            dt.datetime(2026, 6, 30, 23, 59, tzinfo=TZ),
+            dt.datetime(2026, 7, 1, 0, 0, tzinfo=TZ),
+        ),
+        (
+            "yearly",
+            dt.datetime(2026, 1, 1, 0, 0, tzinfo=TZ),
+            dt.datetime(2026, 12, 31, 23, 59, tzinfo=TZ),
+            dt.datetime(2027, 1, 1, 0, 0, tzinfo=TZ),
+        ),
     ],
 )
 def test_maybe_run_scheduled_cadence_boundaries(db, monkeypatch, cadence, first_run, same_interval, next_interval):
     from polestar import config
+
     monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
     report.set_schedule(db, True, cadence)
     http = _mock_http(lambda req: httpx.Response(200, json={"choices": [{"message": {"content": "## ok"}}]}))

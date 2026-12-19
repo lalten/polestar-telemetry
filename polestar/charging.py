@@ -1,6 +1,7 @@
 """Charging intelligence: the car's charging settings and exception checks (amp limit, plug state).
 
 Settings come from the `pdp-charging/*` endpoints (stored as snapshots like everything else)."""
+
 import datetime as dt
 import json
 
@@ -9,9 +10,13 @@ from . import config
 
 def latest_payload(db, domain, vin=None):
     v = config.resolve_vin(db, vin)
-    row = db.execute(
-        "SELECT payload FROM snapshots WHERE vin = ? AND domain = ? ORDER BY ts DESC LIMIT 1", (v, domain)
-    ).fetchone() if v else None
+    row = (
+        db.execute(
+            "SELECT payload FROM snapshots WHERE vin = ? AND domain = ? ORDER BY ts DESC LIMIT 1", (v, domain)
+        ).fetchone()
+        if v
+        else None
+    )
     return json.loads(row[0]) if row else None
 
 
@@ -24,7 +29,7 @@ def amp_limit(payload):
 
 
 def _hm(t):
-    return int(t.get("hour") or 0), int(t.get("minute") or 0)     # minute is omitted when 0
+    return int(t.get("hour") or 0), int(t.get("minute") or 0)  # minute is omitted when 0
 
 
 def _tz(t):

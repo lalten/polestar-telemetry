@@ -7,6 +7,7 @@ secrets file at startup, so there is no user-managed secrets.toml. Without all
 OIDC keys, the dashboard refuses access (fail closed). Only bootstrap admins
 (`AUTH_ADMINS` / `[auth] admins`) and emails stored in the `users` table may
 view the dashboard; admins may edit costs, place labels, reports, and users."""
+
 import datetime as dt
 import json
 import os
@@ -33,7 +34,15 @@ def validate_email(email):
     if any(ch.isspace() for ch in norm):
         raise ValueError("Email cannot contain whitespace.")
     local, sep, domain = norm.partition("@")
-    if not sep or "@" in domain or not local or not domain or "." not in domain or domain.startswith(".") or domain.endswith("."):
+    if (
+        not sep
+        or "@" in domain
+        or not local
+        or not domain
+        or "." not in domain
+        or domain.startswith(".")
+        or domain.endswith(".")
+    ):
         raise ValueError("Enter a valid email address.")
     return norm
 

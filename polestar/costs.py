@@ -1,6 +1,7 @@
 """Manual cost corrections for charge sessions: what you actually paid beats the tariff estimate.
 
 Sessions are derived on read, so a correction is keyed by the session's start time (epoch seconds, UTC)."""
+
 import datetime as dt
 import math
 
@@ -20,8 +21,10 @@ def set_cost(db, start_ts, cost):
     cost = float(cost)
     if not math.isfinite(cost) or cost < 0:
         raise ValueError("cost must be a number of 0 or more")
-    db.execute("INSERT OR REPLACE INTO session_costs (start_ts, cost, updated_at) VALUES (?,?,?)",
-               (int(start_ts), cost, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")))
+    db.execute(
+        "INSERT OR REPLACE INTO session_costs (start_ts, cost, updated_at) VALUES (?,?,?)",
+        (int(start_ts), cost, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")),
+    )
     db.commit()
 
 
@@ -47,8 +50,10 @@ def set_location(db, start_ts, name):
         raise ValueError("the location cannot be empty")
     if len(name) > MAX_LOCATION:
         raise ValueError(f"the location can have at most {MAX_LOCATION} characters")
-    db.execute("INSERT OR REPLACE INTO session_locations (start_ts, location, updated_at) VALUES (?,?,?)",
-               (int(start_ts), name, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")))
+    db.execute(
+        "INSERT OR REPLACE INTO session_locations (start_ts, location, updated_at) VALUES (?,?,?)",
+        (int(start_ts), name, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")),
+    )
     db.commit()
 
 

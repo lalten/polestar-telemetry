@@ -17,13 +17,15 @@ def odo(minutes, meters):
 
 def bat(minutes, soc, status=None, watts=None):
     n = len(minutes)
-    return pd.DataFrame({
-        "time": ts(*minutes),
-        "batteryChargeLevelPercentage": soc,
-        "chargingStatusV2": status or ["CHARGING_STATUS_V2_IDLE"] * n,
-        "chargingPowerWatts": watts or [0] * n,
-        "chargingType": ["CHARGING_TYPE_AC" if w else "CHARGING_TYPE_NONE" for w in (watts or [0] * n)],
-    })
+    return pd.DataFrame(
+        {
+            "time": ts(*minutes),
+            "batteryChargeLevelPercentage": soc,
+            "chargingStatusV2": status or ["CHARGING_STATUS_V2_IDLE"] * n,
+            "chargingPowerWatts": watts or [0] * n,
+            "chargingType": ["CHARGING_TYPE_AC" if w else "CHARGING_TYPE_NONE" for w in (watts or [0] * n)],
+        }
+    )
 
 
 def test_trips_split_on_gap_and_compute_distance_and_energy(monkeypatch):
@@ -47,8 +49,13 @@ def test_charge_session_energy_and_peak():
     b = bat(
         [0, 60, 120, 180, 600],
         [50, 50, 60, 70, 70],
-        ["CHARGING_STATUS_V2_IDLE", "CHARGING_STATUS_V2_CHARGING", "CHARGING_STATUS_V2_CHARGING",
-         "CHARGING_STATUS_V2_CHARGING", "CHARGING_STATUS_V2_DONE"],
+        [
+            "CHARGING_STATUS_V2_IDLE",
+            "CHARGING_STATUS_V2_CHARGING",
+            "CHARGING_STATUS_V2_CHARGING",
+            "CHARGING_STATUS_V2_CHARGING",
+            "CHARGING_STATUS_V2_DONE",
+        ],
         [0, 7000, 7000, 3000, 0],
     )
     s = derive.charge_sessions(b)
@@ -62,7 +69,12 @@ def test_charge_session_energy_and_peak():
 
 
 def test_two_sessions_split_by_idle():
-    st = ["CHARGING_STATUS_V2_CHARGING", "CHARGING_STATUS_V2_IDLE", "CHARGING_STATUS_V2_CHARGING", "CHARGING_STATUS_V2_CHARGING"]
+    st = [
+        "CHARGING_STATUS_V2_CHARGING",
+        "CHARGING_STATUS_V2_IDLE",
+        "CHARGING_STATUS_V2_CHARGING",
+        "CHARGING_STATUS_V2_CHARGING",
+    ]
     s = derive.charge_sessions(bat([0, 30, 60, 90], [10, 12, 12, 15], st, [5000, 0, 5000, 5000]))
     assert len(s) == 2
 
@@ -76,7 +88,7 @@ def test_idle_drain_excludes_trips_and_charging():
 
 
 def test_idle_drain_buckets_dates_in_given_tz():
-    b = bat([15 * 60, 15 * 60 + 30], [80, 78])   # 23:00–23:30 UTC = 00:00–00:30 Europe/Paris
+    b = bat([15 * 60, 15 * 60 + 30], [80, 78])  # 23:00–23:30 UTC = 00:00–00:30 Europe/Paris
     empty = pd.DataFrame(columns=["start", "end"])
     assert derive.idle_drain(b, empty)["date"].tolist() == [dt.date(2026, 1, 1)]
     paris = derive.idle_drain(b, empty, tz=ZoneInfo("Europe/Paris"))
@@ -84,7 +96,9 @@ def test_idle_drain_buckets_dates_in_given_tz():
 
 
 CFG = {
-    "interval": 300, "interval_active": 60, "default_price": None,
+    "interval": 300,
+    "interval_active": 60,
+    "default_price": None,
     "locations": [
         {"name": "Home", "lat": 50.0, "lon": 3.0, "radius_m": 100, "price_per_kwh": 0.0},
         {"name": "Work", "lat": 50.1, "lon": 3.1, "radius_m": 150, "price_per_kwh": 0.2},
@@ -94,11 +108,13 @@ CFG = {
 
 def test_price_sessions_matches_location_at_session_start():
     sessions = pd.DataFrame({"start": ts(100, 500, 900), "kwh_from_power": [10.0, 10.0, 10.0]})
-    loc = pd.DataFrame({
-        "time": ts(0, 400, 800),
-        "coordinate.latitude": [50.0, 50.1, 51.0],
-        "coordinate.longitude": [3.0, 3.1, 4.0],
-    })
+    loc = pd.DataFrame(
+        {
+            "time": ts(0, 400, 800),
+            "coordinate.latitude": [50.0, 50.1, 51.0],
+            "coordinate.longitude": [3.0, 3.1, 4.0],
+        }
+    )
     out = derive.price_sessions(sessions, loc, CFG)
     assert out["location"].tolist()[:2] == ["Home", "Work"]
     assert pd.isna(out["location"].iloc[2])
@@ -116,15 +132,21 @@ def test_asof_accepts_local_timezone_times():
     loc = pd.DataFrame({"time": ts(0, 400), "coordinate.latitude": [1.0, 2.0], "coordinate.longitude": [1.0, 2.0]})
     loc["time"] = loc["time"].dt.tz_convert("Europe/Paris").astype("datetime64[us, Europe/Paris]")
     s = pd.DataFrame({"start": ts(500), "kwh_from_power": [1.0]})
-    out = derive.price_sessions(s, loc, {**CFG, "locations": [{"name": "X", "lat": 2.0, "lon": 2.0, "radius_m": 50, "price_per_kwh": 1.0}]})
+    out = derive.price_sessions(
+        s, loc, {**CFG, "locations": [{"name": "X", "lat": 2.0, "lon": 2.0, "radius_m": 50, "price_per_kwh": 1.0}]}
+    )
     assert out["location"].iloc[0] == "X"
 
 
 def pre(minutes, aqi, pm, cycle_s=None):
-    df = pd.DataFrame({
-        "time": ts(*minutes), "measuredAirQualityIndex": aqi, "measuredParticulateMatter25": pm,
-        "lastCycleValid": [True] * len(minutes),
-    })
+    df = pd.DataFrame(
+        {
+            "time": ts(*minutes),
+            "measuredAirQualityIndex": aqi,
+            "measuredParticulateMatter25": pm,
+            "lastCycleValid": [True] * len(minutes),
+        }
+    )
     if cycle_s is not None:
         df["lastCycleCompleted.seconds"] = [str(s) for s in cycle_s]
     return df
@@ -135,7 +157,7 @@ def test_air_quality_daily_and_cycles():
     a = derive.air_quality(p)
     assert a["aqi"].tolist() == [2, 4, 3]
     d = derive.air_daily(a)
-    assert d["readings"].tolist() == [2, 1]                  # two readings day 1, one day 2
+    assert d["readings"].tolist() == [2, 1]  # two readings day 1, one day 2
     assert d.loc[0, "aqi_avg"] == 3 and d.loc[0, "pm25_max"] == 6 and d.loc[0, "pm25_min"] == 2
     c = derive.cleaning_cycles(a)
     assert len(c) == 2 and c.loc[0, "completed"] > c.loc[1, "completed"]
@@ -186,16 +208,16 @@ def test_each_driving_window_is_its_own_trip_even_after_a_short_stop():
 
 def test_avg_consumption_ignores_trips_without_energy_estimate():
     t = pd.DataFrame({"km": [10.0, 20.0, 5.0], "kwh": [1.5, 3.0, float("nan")]})
-    assert abs(derive.avg_consumption(t) - 15.0) < 1e-9            # 4.5 kWh over the 30 km that have an estimate
+    assert abs(derive.avg_consumption(t) - 15.0) < 1e-9  # 4.5 kWh over the 30 km that have an estimate
     assert pd.isna(derive.avg_consumption(pd.DataFrame({"km": [5.0], "kwh": [float("nan")]})))
     assert pd.isna(derive.avg_consumption(pd.DataFrame(columns=["km", "kwh"])))
 
 
 def test_open_window_and_stationary_window_make_no_trip():
     o = odo([0], [100_000])
-    assert derive.trips(o, bat([0], [80]), availability=avail([0], [DRIVE])).empty         # still driving
+    assert derive.trips(o, bat([0], [80]), availability=avail([0], [DRIVE])).empty  # still driving
     o2 = odo([0, 20], [100_000, 100_000])
-    assert derive.trips(o2, bat([0], [80]), availability=avail([0, 20], [DRIVE, STOP])).empty   # did not move
+    assert derive.trips(o2, bat([0], [80]), availability=avail([0, 20], [DRIVE, STOP])).empty  # did not move
 
 
 def test_trips_fall_back_to_odometer_without_usage_mode():
@@ -207,7 +229,9 @@ def test_trips_fall_back_to_odometer_without_usage_mode():
 
 def test_trip_soc_end_uses_last_reading_when_none_follows():
     o = odo([0, 21.9], [100_000, 118_400])
-    t = derive.trips(o, bat([0, 20], [80, 78]), availability=avail([0, 22], [DRIVE, STOP]))   # no battery event after 22 min
+    t = derive.trips(
+        o, bat([0, 20], [80, 78]), availability=avail([0, 22], [DRIVE, STOP])
+    )  # no battery event after 22 min
     assert t.loc[0, "soc_end"] == 78 and pd.notna(t.loc[0, "kwh"])
 
 
@@ -264,8 +288,12 @@ def test_load_isolates_vins_and_uses_snapshots_ts(tmp_path, monkeypatch):
     assert derive.load(db, "battery").empty
 
     vin_a, vin_b = "TESTVINA000000001", "TESTVINB000000002"
-    collect.store(db, vin_a, "battery", {"timestamp": {"seconds": 100}, "metaEventId": "a1", "batteryChargeLevelPercentage": 80})
-    collect.store(db, vin_b, "battery", {"timestamp": {"seconds": 200}, "metaEventId": "b1", "batteryChargeLevelPercentage": 40})
+    collect.store(
+        db, vin_a, "battery", {"timestamp": {"seconds": 100}, "metaEventId": "a1", "batteryChargeLevelPercentage": 80}
+    )
+    collect.store(
+        db, vin_b, "battery", {"timestamp": {"seconds": 200}, "metaEventId": "b1", "batteryChargeLevelPercentage": 40}
+    )
     db.commit()
 
     assert derive.load(db, "battery")["batteryChargeLevelPercentage"].tolist() == [80]
@@ -277,9 +305,13 @@ def test_load_isolates_vins_and_uses_snapshots_ts(tmp_path, monkeypatch):
     monkeypatch.setenv("POLESTAR_VIN", vin_a)
     assert derive.load(db, "battery")["batteryChargeLevelPercentage"].tolist() == [80]
 
-    plan = " ".join(r[3] for r in db.execute(
-        "EXPLAIN QUERY PLAN SELECT ts, payload FROM snapshots WHERE vin = ? AND domain = ? ORDER BY ts", (vin_a, "battery")
-    ))
+    plan = " ".join(
+        r[3]
+        for r in db.execute(
+            "EXPLAIN QUERY PLAN SELECT ts, payload FROM snapshots WHERE vin = ? AND domain = ? ORDER BY ts",
+            (vin_a, "battery"),
+        )
+    )
     assert "snapshots_ts" in plan and "TEMP B-TREE" not in plan
 
 
@@ -292,15 +324,22 @@ def test_trip_soc_end_ignores_charging_and_respects_bounds():
     ch, idle, done = "CHARGING_STATUS_V2_CHARGING", "CHARGING_STATUS_V2_IDLE", "CHARGING_STATUS_V2_DONE"
     o, a = odo([0, 20], [100_000, 120_000]), avail([0, 20], [DRIVE, STOP])
     plugged_soon = derive.trips(o, bat([0, 20 - 1 / 6, 35, 70], [70, 65, 66, 85], [idle, idle, ch, ch]), availability=a)
-    assert plugged_soon.loc[0, "soc_start"] == 70 and plugged_soon.loc[0, "soc_end"] == 65 and plugged_soon.loc[0, "kwh"] > 0
+    assert (
+        plugged_soon.loc[0, "soc_start"] == 70
+        and plugged_soon.loc[0, "soc_end"] == 65
+        and plugged_soon.loc[0, "kwh"] > 0
+    )
     idle_before_charge = derive.trips(o, bat([0, 15, 22, 35], [70, 66, 65, 80], [idle, idle, idle, ch]), availability=a)
     assert idle_before_charge.loc[0, "soc_end"] == 65
     charge_blocks_done = derive.trips(o, bat([0, 10, 23, 28], [70, 65, 67, 85], [idle, idle, ch, done]), availability=a)
     assert charge_blocks_done.loc[0, "soc_end"] == 65
     b = bat([0, 12, 25, 42], [70, 65, 64, 60])
     b["time"] = b["time"].dt.tz_convert("Europe/Paris").astype("datetime64[us, Europe/Paris]")
-    two_legs = derive.trips(odo([0, 20, 24, 40], [100_000, 120_000, 120_000, 130_000]), b,
-                            availability=avail([0, 20, 24, 40], [DRIVE, STOP, DRIVE, STOP]))
+    two_legs = derive.trips(
+        odo([0, 20, 24, 40], [100_000, 120_000, 120_000, 130_000]),
+        b,
+        availability=avail([0, 20, 24, 40], [DRIVE, STOP, DRIVE, STOP]),
+    )
     assert two_legs["soc_end"].tolist() == [65.0, 60.0]
 
 
@@ -319,9 +358,11 @@ def test_charging_between_soc_readings_blanks_energy_but_keeps_trip():
     assert len(by_watts) == 1 and pd.isna(by_watts.loc[0, "kwh"])
 
     # soc_start itself came from a mid-charge reading shortly before the drive started
-    pre_drive = derive.trips(odo([10, 30], [100_000, 120_000]),
-                             bat([0, 30], [60, 62], [ch, idle], [7000, 0]),
-                             availability=avail([10, 30], [DRIVE, STOP]))
+    pre_drive = derive.trips(
+        odo([10, 30], [100_000, 120_000]),
+        bat([0, 30], [60, 62], [ch, idle], [7000, 0]),
+        availability=avail([10, 30], [DRIVE, STOP]),
+    )
     assert len(pre_drive) == 1 and pre_drive.loc[0, "km"] == 20.0
     assert pd.isna(pre_drive.loc[0, "kwh"]) and pd.isna(pre_drive.loc[0, "kwh_per_100km"])
 
@@ -348,26 +389,34 @@ def test_soc_gain_cap_blocks_unrecorded_charge_but_allows_downhill_regen(monkeyp
     assert len(unrecorded) == 1 and unrecorded.loc[0, "km"] == 20.0
     assert pd.isna(unrecorded.loc[0, "kwh"]) and pd.isna(unrecorded.loc[0, "kwh_per_100km"])
 
-    downhill = derive.trips(odo([0, 25], [100_000, 120_000]), bat([0, 25], [60, 65]),
-                            availability=avail([0, 25], [DRIVE, STOP]))
+    downhill = derive.trips(
+        odo([0, 25], [100_000, 120_000]), bat([0, 25], [60, 65]), availability=avail([0, 25], [DRIVE, STOP])
+    )
     assert len(downhill) == 1 and abs(downhill.loc[0, "kwh"] - (-4.0)) < 1e-9
     assert abs(downhill.loc[0, "kwh_per_100km"] - (-20.0)) < 1e-9
 
 
 def test_driving_window_closes_on_non_driving_availability_without_usage_mode():
     # sparse pattern: a drive, then NO_INTERNET / AVAILABLE events without usageMode, days before ABANDONED
-    a = pd.DataFrame({
-        "time": ts(0, 45, 70, 5000),
-        "usageMode": [DRIVE, None, None, "USAGE_MODE_ABANDONED"],
-        "availabilityStatus": ["AVAILABILITY_STATUS_UNAVAILABLE", "AVAILABILITY_STATUS_UNAVAILABLE",
-                               "AVAILABILITY_STATUS_AVAILABLE", "AVAILABILITY_STATUS_AVAILABLE"],
-        "unavailableReason": ["UNAVAILABLE_REASON_CAR_IN_USE", "UNAVAILABLE_REASON_NO_INTERNET", None, None],
-    })
+    a = pd.DataFrame(
+        {
+            "time": ts(0, 45, 70, 5000),
+            "usageMode": [DRIVE, None, None, "USAGE_MODE_ABANDONED"],
+            "availabilityStatus": [
+                "AVAILABILITY_STATUS_UNAVAILABLE",
+                "AVAILABILITY_STATUS_UNAVAILABLE",
+                "AVAILABILITY_STATUS_AVAILABLE",
+                "AVAILABILITY_STATUS_AVAILABLE",
+            ],
+            "unavailableReason": ["UNAVAILABLE_REASON_CAR_IN_USE", "UNAVAILABLE_REASON_NO_INTERNET", None, None],
+        }
+    )
     t = derive.trips(odo([0, 30, 5000], [100_000, 120_000, 450_000]), bat([0, 45], [70, 66]), availability=a)
     assert len(t) == 1 and t.loc[0, "km"] == 20.0 and t.loc[0, "minutes"] == 45.0
 
     # an AVAILABLE row without usageMode ends the drive too
-    a2 = pd.DataFrame({"time": ts(0, 25), "usageMode": [DRIVE, None],
-                       "availabilityStatus": ["AVAILABILITY_STATUS_AVAILABLE"] * 2})
+    a2 = pd.DataFrame(
+        {"time": ts(0, 25), "usageMode": [DRIVE, None], "availabilityStatus": ["AVAILABILITY_STATUS_AVAILABLE"] * 2}
+    )
     t2 = derive.trips(odo([0, 24], [100_000, 112_000]), bat([0, 25], [80, 77]), availability=a2)
     assert len(t2) == 1 and t2.loc[0, "km"] == 12.0 and t2.loc[0, "minutes"] == 25.0

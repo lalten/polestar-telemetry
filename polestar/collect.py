@@ -1,4 +1,5 @@
 """Poll telemetry and store snapshots in SQLite (deduped on metaEventId)."""
+
 import argparse
 import hashlib
 import json
@@ -21,6 +22,7 @@ def db_path(cfg=None):
     if DB_PATH is not None:
         return DB_PATH
     return (cfg if cfg is not None else config.load())["db_path"]
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS snapshots (
@@ -170,7 +172,7 @@ def _format_error(exc):
 
 def backoff_seconds(base, streak, retry_after=None):
     """Wait time after `streak` (>= 1) consecutive 429 cycles: exponential backoff, at least Retry-After."""
-    wait = min(base * (2 ** streak), max(MAX_BACKOFF, base))
+    wait = min(base * (2**streak), max(MAX_BACKOFF, base))
     return max(wait, retry_after) if retry_after is not None else wait
 
 
@@ -188,23 +190,27 @@ def collect_once(client, db):
                 try:
                     data = client.telemetry(vin, domain)["data"]
                 except httpx.HTTPStatusError as e:
-                    if e.response.status_code == 429:   # rate-limited: stop the cycle so the loop can back off
+                    if e.response.status_code == 429:  # rate-limited: stop the cycle so the loop can back off
                         detail = _http_error_detail(e.response, redact=vin)
                         print(f"{domain}: HTTP 429{f' ({detail})' if detail else ''}", flush=True)
                         raise
-                    if e.response.status_code != 404:   # 404 = the car has no data for this domain (e.g. charge locations)
+                    if (
+                        e.response.status_code != 404
+                    ):  # 404 = the car has no data for this domain (e.g. charge locations)
                         detail = _http_error_detail(e.response, redact=vin)
                         print(f"{domain}: HTTP {e.response.status_code}{f' ({detail})' if detail else ''}", flush=True)
                     continue
-                except httpx.HTTPError as e:            # timeout, connection reset: skip this domain only
+                except httpx.HTTPError as e:  # timeout, connection reset: skip this domain only
                     print(f"{domain}: {type(e).__name__}", flush=True)
                     continue
                 fetched = True
                 new[domain] = new.get(domain, 0) + store(db, vin, domain, data)
     finally:
-        if fetched:   # "the API answered", not "something changed": a parked car sends no new events for hours
-            db.execute("INSERT INTO poll_status VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET last_ok = excluded.last_ok",
-                       (time.time(),))
+        if fetched:  # "the API answered", not "something changed": a parked car sends no new events for hours
+            db.execute(
+                "INSERT INTO poll_status VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET last_ok = excluded.last_ok",
+                (time.time(),),
+            )
         db.commit()
     return new
 
@@ -252,7 +258,7 @@ def run(client, db, interval=None, interval_active=None, once=False):
                 print(stamp, "rate limited:", msg, flush=True)
             else:
                 print(stamp, "error:", _format_error(e), flush=True)
-        except (httpx.HTTPError, sqlite3.Error, KeyError, ValueError) as e:   # keep polling through a bad cycle
+        except (httpx.HTTPError, sqlite3.Error, KeyError, ValueError) as e:  # keep polling through a bad cycle
             print(stamp, "error:", _format_error(e), flush=True)
         if once:
             break
@@ -278,14 +284,19 @@ def run(client, db, interval=None, interval_active=None, once=False):
                     )
         try:
             from . import report
+
             rep = report.maybe_run_scheduled(db, cfg, notify=freshness.notify)
             if rep:
                 gen = [r["period"] for r in rep["results"] if r["status"] == "generated"]
                 failed = [r["period"] for r in rep["results"] if r["status"] == "failed"]
                 if gen or failed:
-                    print(stamp, "scheduled reports:",
-                          f"generated={gen}" if gen else "",
-                          f"failed={failed}" if failed else "", flush=True)
+                    print(
+                        stamp,
+                        "scheduled reports:",
+                        f"generated={gen}" if gen else "",
+                        f"failed={failed}" if failed else "",
+                        flush=True,
+                    )
         except (RuntimeError, sqlite3.Error, ValueError) as e:
             print(stamp, "report scheduler error:", _format_error(e), flush=True)
         time.sleep(wait if wait is not None else (active if is_active(db) else idle))
@@ -296,7 +307,9 @@ def main():
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--once", action="store_true")
     mode.add_argument("--loop", action="store_true")
-    ap.add_argument("--interval", type=int, help="seconds between polls when idle or AC charging (overrides config.toml)")
+    ap.add_argument(
+        "--interval", type=int, help="seconds between polls when idle or AC charging (overrides config.toml)"
+    )
     ap.add_argument("--interval-active", type=int, help="seconds while driving or DC charging (overrides config.toml)")
     args = ap.parse_args()
 

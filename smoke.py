@@ -1,4 +1,5 @@
 """Smoke test: prints status and field names only (no VIN / location values)."""
+
 import httpx
 
 from polestar.client import DOMAINS, PolestarClient

@@ -5,6 +5,7 @@ Usage:
   python -m polestar.backup --dest DIR --keep 14
   python -m polestar.backup --stdout           # stream gzipped backup to stdout (for host-side copies via docker compose exec)
 """
+
 import argparse
 import gzip
 import os
@@ -66,7 +67,11 @@ def backup_db(db_path, dest_dir, keep=14, now=None):
         fd, tmp_gz_str = tempfile.mkstemp(prefix=".tmp-backup-", suffix=".db.gz", dir=dest)
         tmp_gz = Path(tmp_gz_str)
         os.chmod(tmp_gz, 0o600)
-        with os.fdopen(fd, "wb") as raw_out, gzip.GzipFile(fileobj=raw_out, mode="wb") as gz_out, open(tmp_db, "rb") as src:
+        with (
+            os.fdopen(fd, "wb") as raw_out,
+            gzip.GzipFile(fileobj=raw_out, mode="wb") as gz_out,
+            open(tmp_db, "rb") as src,
+        ):
             shutil.copyfileobj(src, gz_out)
         os.replace(tmp_gz, out)
         os.chmod(out, 0o600)
@@ -110,8 +115,7 @@ def main():
     default_dest = bcfg["dir"] or os.path.join(os.path.dirname(path) or ".", "backups")
     ap = argparse.ArgumentParser(description="Create a gzipped online SQLite backup.")
     ap.add_argument("--dest", default=default_dest, help="destination directory")
-    ap.add_argument("--keep", type=int, default=bcfg["keep"],
-                    help="number of backups to keep (0 disables pruning)")
+    ap.add_argument("--keep", type=int, default=bcfg["keep"], help="number of backups to keep (0 disables pruning)")
     ap.add_argument("--stdout", action="store_true", help="stream gzipped backup to stdout")
     args = ap.parse_args()
 

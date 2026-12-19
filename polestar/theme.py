@@ -1,17 +1,38 @@
 """Shared look for the dashboard: palette, Plotly styling and CSS."""
+
 import html
 
 import streamlit as st
 
 # Polestar orange: RAL 2000 (#ED760E) on light surfaces, brand #FF7500 on dark. Neutrals are the brand sheet's
 # Black, White and Greys (the same values as .streamlit/config.toml).
-LIGHT = {"series": "#ED760E", "good": "#1baf7a", "ink": "#000000", "muted": "#53565A", "grid": "rgba(83,86,90,0.15)", "low": "#e34948", "high": "#eda100",
-         "baseline": "#75787B", "faint": "#C8C9C7", "rest": "#D9D9D6",   # brand Grey 9 / Grey 3 / Grey 1
-         "surface": "#FFFFFF"}                        # page background, for rings around marks
+LIGHT = {
+    "series": "#ED760E",
+    "good": "#1baf7a",
+    "ink": "#000000",
+    "muted": "#53565A",
+    "grid": "rgba(83,86,90,0.15)",
+    "low": "#e34948",
+    "high": "#eda100",
+    "baseline": "#75787B",
+    "faint": "#C8C9C7",
+    "rest": "#D9D9D6",  # brand Grey 9 / Grey 3 / Grey 1
+    "surface": "#FFFFFF",
+}  # page background, for rings around marks
 # dark low/high re-stepped so the amber and red bands stay apart for normal vision (dataviz validator, ΔE 16)
-DARK = {"series": "#FF7500", "good": "#199e70", "ink": "#ECECE7", "muted": "#C8C9C7", "grid": "rgba(200,201,199,0.15)", "low": "#e05a5a", "high": "#b38f00",
-        "baseline": "#B1B3B3", "faint": "#53565A", "rest": "#53565A",   # brand Grey 5 / Grey 11
-        "surface": "#000000"}
+DARK = {
+    "series": "#FF7500",
+    "good": "#199e70",
+    "ink": "#ECECE7",
+    "muted": "#C8C9C7",
+    "grid": "rgba(200,201,199,0.15)",
+    "low": "#e05a5a",
+    "high": "#b38f00",
+    "baseline": "#B1B3B3",
+    "faint": "#53565A",
+    "rest": "#53565A",  # brand Grey 5 / Grey 11
+    "surface": "#000000",
+}
 
 FONT = "Inter, Helvetica Neue, Helvetica, Arial, sans-serif"  # Unica77 is Helvetica-derived
 
@@ -68,6 +89,7 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 </style>
 """
 
+
 def is_dark():
     try:
         return st.context.theme.type == "dark"
@@ -78,14 +100,16 @@ def is_dark():
 def chip(text, on, color="green"):
     """HTML for the status chip: tinted and gently pulsing while `on` (green for charging, gold for
     driving), grey otherwise."""
-    if on and color == "gold":      # Swedish gold #F6BE00 (secondary brand colour)
+    if on and color == "gold":  # Swedish gold #F6BE00 (secondary brand colour)
         bg, fg = ("rgba(246,190,0,.20)", "#F6BE00") if is_dark() else ("rgba(246,190,0,.24)", "#7A5C00")
     elif on:
         bg, fg = ("rgba(25,158,112,.22)", "#6fdcb2") if is_dark() else ("rgba(27,175,122,.15)", "#0b6b4a")
     else:
         bg, fg = ("rgba(200,201,199,.15)", "#C8C9C7") if is_dark() else ("rgba(83,86,90,.10)", "#53565A")
-    return (f'<span class="pt-chip{" on" if on else ""}" style="background:{bg};color:{fg}">'
-            f'<span class="pt-dot"></span>{html.escape(str(text))}</span>')
+    return (
+        f'<span class="pt-chip{" on" if on else ""}" style="background:{bg};color:{fg}">'
+        f'<span class="pt-dot"></span>{html.escape(str(text))}</span>'
+    )
 
 
 def palette():
@@ -97,9 +121,14 @@ def style(fig, height=300, title=None, **layout):
     p = palette()
     fig.update_layout(
         title=dict(text=title, font=dict(size=16, weight=500, color=p["ink"]), x=0) if title else None,
-        height=height, margin=dict(l=0, r=0, t=40 if title else 10, b=0), showlegend=False,
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family=FONT, color=p["muted"]), hoverlabel=dict(font_size=13), **layout,
+        height=height,
+        margin=dict(l=0, r=0, t=40 if title else 10, b=0),
+        showlegend=False,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family=FONT, color=p["muted"]),
+        hoverlabel=dict(font_size=13),
+        **layout,
     )
     fig.update_xaxes(showgrid=False, linecolor=p["grid"], zeroline=False)
     fig.update_yaxes(gridcolor=p["grid"], zeroline=False)

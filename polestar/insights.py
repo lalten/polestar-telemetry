@@ -1,6 +1,7 @@
 """Higher-level figures built on derive.py output: range, capacity, costs, daily states.
 
 All of these are estimates from sparse, event-driven snapshots."""
+
 import pandas as pd
 
 DRIVING_MODES = {"USAGE_MODE_DRIVING", "USAGE_MODE_ACTIVE", "USAGE_MODE_ENGINE_ON"}
@@ -72,8 +73,9 @@ def monthly(sessions, trips, g_per_kwh=None, tz=None):
     s = pd.DataFrame(columns=["month", "kwh", "cost", "sessions"])
     if not sessions.empty:
         g = sessions.assign(month=month(sessions["start"])).groupby("month")
-        s = g.agg(kwh=("kwh_from_power", "sum"), cost=("cost", lambda c: c.sum(min_count=1)),
-                  sessions=("start", "size")).reset_index()
+        s = g.agg(
+            kwh=("kwh_from_power", "sum"), cost=("cost", lambda c: c.sum(min_count=1)), sessions=("start", "size")
+        ).reset_index()
     k = pd.DataFrame(columns=["month", "km"])
     if not trips.empty:
         k = trips.assign(month=month(trips["start"])).groupby("month", as_index=False)["km"].sum()
@@ -114,7 +116,9 @@ def state_segments(availability, sessions, now):
     df = df.sort_values(["state", "start"]).reset_index(drop=True)
     # merge back-to-back segments of the same state
     run = ((df["state"] != df["state"].shift()) | (df["start"] > df["end"].shift())).cumsum()
-    out = df.groupby(run).agg(start=("start", "min"), end=("end", "max"), state=("state", "first")).reset_index(drop=True)
+    out = (
+        df.groupby(run).agg(start=("start", "min"), end=("end", "max"), state=("state", "first")).reset_index(drop=True)
+    )
     too_long = (out["state"] == "Driving") & ((out["end"] - out["start"]) > pd.Timedelta(hours=MAX_DRIVING_HOURS))
     return out[~too_long].reset_index(drop=True)
 
@@ -137,7 +141,9 @@ def activity_grid(segments, tz):
             minutes = (min(end, nxt) - max(start, cur)).total_seconds() / 60
             if minutes > 0:
                 local = cur.tz_convert(tz)
-                rows.append((local.date(), local.hour, s["state"], minutes, span, start.tz_convert(tz), end.tz_convert(tz)))
+                rows.append(
+                    (local.date(), local.hour, s["state"], minutes, span, start.tz_convert(tz), end.tz_convert(tz))
+                )
             cur = nxt
     if not rows:
         return pd.DataFrame(columns=cols)
@@ -145,4 +151,9 @@ def activity_grid(segments, tz):
     key = ["date", "hour", "state"]
     longest = raw.sort_values("span_minutes", ascending=False).drop_duplicates(key)
     df = raw.groupby(key, as_index=False)["minutes"].sum().merge(longest.drop(columns="minutes"), on=key)
-    return df.sort_values("minutes", ascending=False).drop_duplicates(["date", "hour"]).sort_values(["date", "hour"]).reset_index(drop=True)[cols]
+    return (
+        df.sort_values("minutes", ascending=False)
+        .drop_duplicates(["date", "hour"])
+        .sort_values(["date", "hour"])
+        .reset_index(drop=True)[cols]
+    )

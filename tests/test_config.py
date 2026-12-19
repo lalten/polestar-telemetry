@@ -85,8 +85,14 @@ def test_defaults_without_file(tmp_path):
         "service": {"warn_days": 30, "warn_km": 1500},
         "alerts": {"stale_hours": 6, "heartbeat_url": None, "notify_url": None},
         "backup": {"dir": None, "keep": 14, "interval_hours": 24},
-        "auth": {"admins": [], "redirect_uri": None, "cookie_secret": None, "client_id": None,
-                 "client_secret": None, "server_metadata_url": None},
+        "auth": {
+            "admins": [],
+            "redirect_uri": None,
+            "cookie_secret": None,
+            "client_id": None,
+            "client_secret": None,
+            "server_metadata_url": None,
+        },
         "air": {"good": 5, "moderate": 15},
         "default_price": None,
         "locations": [],
@@ -107,8 +113,8 @@ price_per_kwh = 0.1
 """)
     cfg = config.load(p)
     assert cfg["interval"] == 120 and cfg["interval_active"] == 60
-    assert config.match_location(cfg, 50.0005, 3.0) == ("A", 0.1)   # ~55 m
-    assert config.match_location(cfg, 50.01, 3.0) == (None, None)    # ~1.1 km
+    assert config.match_location(cfg, 50.0005, 3.0) == ("A", 0.1)  # ~55 m
+    assert config.match_location(cfg, 50.01, 3.0) == (None, None)  # ~1.1 km
 
 
 def test_service_status(tmp_path):
@@ -122,7 +128,13 @@ def test_service_status(tmp_path):
 def test_air_status_uses_the_configured_limits(tmp_path):
     cfg = config.load(str(tmp_path / "none.toml"))
     assert [config.air_status(cfg, v) for v in (0, 5, 6, 15, 16, None, float("nan"))] == [
-        "good", "good", "moderate", "moderate", "high", None, None
+        "good",
+        "good",
+        "moderate",
+        "moderate",
+        "high",
+        None,
+        None,
     ]
     (tmp_path / "c.toml").write_text("[air]\ngood = 10\n")
     assert config.air_status(config.load(str(tmp_path / "c.toml")), 8) == "good"
@@ -240,12 +252,26 @@ price_per_kwh = 0.15
         "timezone": "Europe/Stockholm",
     }
     assert cfg_toml["default_price"] == 0.29
-    assert cfg_toml["locations"] == [{
-        "radius_m": 150, "name": "TOML Home", "lat": 50.0, "lon": 3.0, "price_per_kwh": 0.15,
-    }]
+    assert cfg_toml["locations"] == [
+        {
+            "radius_m": 150,
+            "name": "TOML Home",
+            "lat": 50.0,
+            "lon": 3.0,
+            "price_per_kwh": 0.15,
+        }
+    ]
 
-    env_locs = [{"name": "ENV Charger", "lat": 51.0, "lon": 4.0, "price_per_kwh": 0.42, "session_fee": 1.5,
-                 "tariff": [{"from": "22:00", "to": "06:00", "price_per_kwh": 0.25}]}]
+    env_locs = [
+        {
+            "name": "ENV Charger",
+            "lat": 51.0,
+            "lon": 4.0,
+            "price_per_kwh": 0.42,
+            "session_fee": 1.5,
+            "tariff": [{"from": "22:00", "to": "06:00", "price_per_kwh": 0.25}],
+        }
+    ]
     env = {
         "DB_PATH": "custom/from-env.db",
         "TIMEZONE": "Europe/Berlin",
