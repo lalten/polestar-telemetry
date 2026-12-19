@@ -460,13 +460,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--check", action="store_true", help="verify report provider and API key configuration")
-    g.add_argument("--week-id", action="store_true", help="print the last full ISO week id")
     g.add_argument("--due", action="store_true", help="print the ids of the last full week, month, quarter and year "
                                                       "that have no report yet, one per line")
-    g.add_argument("--exists", metavar="ID", help="exit 0 if a report for period ID is stored, else 1")
-    g.add_argument("--prompt", metavar="ID", help="print the prompt (stats included) for period ID")
-    g.add_argument("--store", metavar="ID", help="store markdown read from stdin as period ID's report")
-    g.add_argument("--failed", metavar="ID", help="record the failure reason read from stdin for period ID")
     g.add_argument("--generate", action="store_true", help="generate via the configured provider API")
     ap.add_argument("--period", "--week", dest="period", help="with --generate: period id (default: last full week)")
     ap.add_argument("--provider", help="provider name (anthropic, openai, gemini, mistral, xai; default: [report] provider or auto-detect)")
@@ -484,24 +479,8 @@ def main():
 
     db = connect(DB_PATH)
 
-    if args.week_id:
-        print(_default_week())
-    elif args.due:
+    if args.due:
         print("\n".join(due(db, _now())))
-    elif args.exists:
-        sys.exit(0 if exists(db, args.exists) else 1)
-    elif args.prompt:
-        print(build_prompt(stats.summary(db, args.prompt)))
-    elif args.failed:
-        record_failure(db, args.failed, sys.stdin.read() or "unknown error")
-        print(f"recorded failure for {args.failed}")
-    elif args.store:
-        markdown = sys.stdin.read()
-        if not markdown.strip():
-            sys.exit("empty report, nothing stored")
-        store(db, args.store, markdown, stats.summary(db, args.store),
-              args.model or config.load()["report"]["model"] or "unknown")
-        print(f"stored {args.store}")
     else:
         pid = args.period or _default_week()
         try:
