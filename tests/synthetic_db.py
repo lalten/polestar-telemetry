@@ -1,6 +1,6 @@
 """Build a synthetic telemetry database for tests and local preview (no real data, made-up places).
 
-    uv run python tests/synthetic_db.py data/demo.db          # then: DB_PATH=data/demo.db CONFIG_PATH=tests/synthetic_config.toml mise run app
+    uv run python tests/synthetic_db.py data/demo.db          # then: DB_PATH=data/demo.db CONFIG_PATH=tests/synthetic_config.toml uv run python -m polestar.serve
 
 The last event is a charging session in progress at the office car park, ending a few minutes before now."""
 import datetime as dt

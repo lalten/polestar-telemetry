@@ -58,7 +58,7 @@ The dashboard listens on `127.0.0.1:8501` by default. Decide who can see your dr
   AUTH_CLIENT_SECRET=<Application / Client secret>
   AUTH_SERVER_METADATA_URL=https://<your-idp>/.well-known/openid-configuration
   ```
-  `python -m polestar.serve` (the container's default command and `mise run app`) writes these to a temporary `0600` file for Streamlit at startup and deletes it on exit, so there is no `secrets.toml` to manage. Only the `app` container receives them. Most providers require HTTPS on `redirect_uri` (terminate TLS with Caddy, nginx, Tailscale Serve, or Cloudflare Tunnel in front of `127.0.0.1:8501`). OIDC settings are read at startup: restart `app` after changing them.
+  `python -m polestar.serve` (the container's default command) writes these to a temporary `0600` file for Streamlit at startup and deletes it on exit, so there is no `secrets.toml` to manage. Only the `app` container receives them. Most providers require HTTPS on `redirect_uri` (terminate TLS with Caddy, nginx, Tailscale Serve, or Cloudflare Tunnel in front of `127.0.0.1:8501`). OIDC settings are read at startup: restart `app` after changing them.
 - **Bootstrap admin:** Set `AUTH_ADMINS=you@example.com` in `.env` (comma-separated for multiple) or `[auth] admins = ["you@example.com"]` in `config.toml`. Bootstrap admins can always sign in and edit, and cannot be removed or demoted from the UI.
 - **Invite users:** Signed-in admins get a **Users** tab to add emails to the SQLite allowlist (as viewer or admin), toggle roles, or remove users. Share the dashboard URL with them; no invite emails are sent.
 - **Secrets hygiene:** Keep `.env` (and `config.toml` if it holds secrets) at mode `600`; both are excluded from git and Docker builds. `/_stcore/health` and static files answer without a login.
@@ -108,7 +108,7 @@ docker compose exec collector python -m polestar.report --generate --period 2026
 
 Only aggregated figures are sent, never the VIN or coordinates.
 
-**On a deployed stack, trigger reports from the Report tab (under "Generate report", requires OIDC admin access) or via `docker compose exec collector python -m polestar.report`.** `docker-compose.yml` passes the report API key and `REPORT_*` settings to both `collector` and `app` (`app` still never receives your Polestar API credentials). `mise run report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
+**On a deployed stack, trigger reports from the Report tab (under "Generate report", requires OIDC admin access) or via `docker compose exec collector python -m polestar.report`.** `docker-compose.yml` passes the report API key and `REPORT_*` settings to both `collector` and `app` (`app` still never receives your Polestar API credentials). `uv run python -m polestar.report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
 
 If a run fails (for example, a missing or revoked API key), the Report tab keeps the previous report and shows a warning with the failed step. The same warning goes to stderr and, if `ALERTS_NOTIFY_URL` is set, to your phone—never database data.
 
@@ -118,7 +118,7 @@ If a run fails (for example, a missing or revoked API key), the Report tab keeps
 - **Collector logs `HTTP 429`:** the Polestar Data Portal enforces 10,000 requests/day (100/min burst), shared across all clients on the same account. Each poll makes 15 requests, so raise `POLL_INTERVAL` / `POLL_INTERVAL_ACTIVE` (e.g. `300` / `120`) and wait for the daily quota window to reset. See [API rate limits and polling](configuration.md#api-rate-limits-and-polling).
 - **Permission denied on `/data`:** with a host bind mount (`DATA_DIR`), make sure `PUID:PGID` matches the owner of that folder on the host (or unset `DATA_DIR` to use the named volume).
 - **A domain returning 404** (e.g. saved charge locations on some cars) is skipped silently by design.
-- **A report was "stored" but the Report tab doesn't show it:** it probably went into a local DB via `mise run report`. Regenerate it from the Report tab or run `docker compose exec collector python -m polestar.report --generate --force --period <period-id>`.
+- **A report was "stored" but the Report tab doesn't show it:** it probably went into a local DB via `uv run python -m polestar.report`. Regenerate it from the Report tab or run `docker compose exec collector python -m polestar.report --generate --force --period <period-id>`.
 - **Times one hour off:** set `timezone` in `/data/config.toml` (default `Europe/Paris`).
 - **Empty dashboard on a new install:** wait for the first poll (up to 5 minutes).
 - **Report tab shows a failure warning:** check `docker compose logs collector` and retry from the Report tab; the usual cause is a missing, revoked or rate-limited API key.

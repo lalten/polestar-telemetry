@@ -171,7 +171,7 @@ period_days = st.segmented_control("Period", [1, 7, 30, 90, 365, 0], default=30,
                                    help="Filters Trips, Charging, Battery, Insights, Path and Air.")
 
 if not os.path.exists(DB_PATH):
-    st.error(f"No database at {DB_PATH}. Run `mise run collect` first.")
+    st.error(f"No database at {DB_PATH}. Run `uv run python -m polestar.collect --once` first.")
     st.stop()
 
 data, counts = load_all(DB_PATH, tz=LOCAL_TZ.key, vin=config.load()["vin"])

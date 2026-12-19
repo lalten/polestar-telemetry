@@ -1,7 +1,7 @@
 # Development
 
 ```sh
-mise run test          # the whole suite; no network calls
+uv run pytest          # the whole suite; no network calls
 ```
 
 See [`AGENTS.md`](../AGENTS.md) for coding rules and [Deployment](deployment.md) for the server workflow.

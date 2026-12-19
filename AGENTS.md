@@ -37,8 +37,7 @@ Start with the [README](README.md) or the [code map](docs/development.md#layout)
 - **Reports:** Keep the data gate (a period needs trips or charges) and preserve
   the existing report on failure. Scheduled reports run inside `collector` and
   report failures via `freshness.notify` without including data; manual runs use
-  the admin-gated Report tab or `python -m polestar.report`. `mise run report`
-  uses the local database.
+  the admin-gated Report tab or `python -m polestar.report`.
 
 ## Dashboard style
 
