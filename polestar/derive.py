@@ -11,7 +11,7 @@ import json
 import pandas as pd
 
 from . import config
-from .insights import DRIVING_MODES, availability_states
+from .insights import availability_states
 
 BATTERY_KWH = config.DEFAULT_BATTERY_KWH  # usable capacity default (kWh); tests may monkeypatch this
 
