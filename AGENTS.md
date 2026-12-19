@@ -47,8 +47,8 @@ Start with the [README](README.md) or the [code map](docs/development.md#layout)
   Use `polestar/theme.py` for colours: orange primary, gold secondary, grey
   comparison series. Pair status colours with a label and icon.
 - Restart Streamlit after changing `polestar/` modules if `watchdog` isn't installed.
-  Check visual changes in light, dark, and phone widths using the synthetic demo.
-  Keep mock-ups out of production and real data and credentials out of the demo.
+  Check visual changes in light, dark, and phone widths using synthetic data
+  (`tests/synthetic_db.py`). Keep real data and credentials out of tests and screenshots.
 
 See [configuration](docs/configuration.md), [dashboard behaviour](docs/dashboard.md),
 [database details](docs/database.md), and [deployment](docs/deployment.md).

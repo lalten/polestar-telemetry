@@ -25,7 +25,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen
-      - run: uvx ruff check --select E9,F polestar app.py tests demo smoke.py
+      - run: uvx ruff check --select E9,F polestar app.py tests smoke.py
       - run: uv run pytest -q
 
   image:
@@ -52,11 +52,10 @@ jobs:
             sleep 2
           done
           docker logs app; exit 1
-      - name: The collector entry point imports and the mock-ups stay out of the image
+      - name: The collector entry point imports
         run: |
           docker run --rm polestar-telemetry:ci python -c "import polestar.collect, polestar.report, polestar.backup, polestar.freshness"
           docker run --rm polestar-telemetry:ci python -m polestar.freshness --check
-          ! docker run --rm polestar-telemetry:ci sh -c 'ls polestar/mock_*.py'
 
   publish:
     needs: [test, image]

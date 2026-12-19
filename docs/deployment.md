@@ -102,7 +102,7 @@ docker compose pull && docker compose up -d
 
 Weekly, monthly, quarterly and yearly reports are written by calling an LLM provider API over HTTPS with an API key from `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `MISTRAL_API_KEY` or `XAI_API_KEY`, plus optional `REPORT_PROVIDER`, `REPORT_MODEL` and `REPORT_BASE_URL` or `[report]` in `/data/config.toml`), one per calendar period once it ends.
 
-Scheduling is built directly into the `collector` container—no host cron needed. By default it checks once a day at `08:15` in `[report] timezone` whenever an LLM API key is configured, generates any due periods, and grades ungraded reports. Configure or disable the schedule via:
+Scheduling is built directly into the `collector` container—no host cron needed. By default it checks once a day at `08:15` in `[report] timezone` whenever an LLM API key is configured and generates any due periods. Configure or disable the schedule via:
 
 - **`REPORT_SCHEDULE`** in `.env` (e.g. `08:15`, or `off` to disable automatic runs)
 - **`[report] schedule`** in `/data/config.toml`
@@ -114,7 +114,7 @@ For an immediate manual run inside the container:
 docker compose exec collector python -m polestar.report --generate --period 2026-W47
 ```
 
-Only aggregated figures are sent, never the VIN or coordinates. Each stored report is graded by a second model call (the dashboard's All view shows the best of each kind); a failed grading is retried on the next run.
+Only aggregated figures are sent, never the VIN or coordinates.
 
 **On a deployed stack, trigger reports from the Report tab (under "Generate report", unlocked with `ADMIN_PASSWORD`) or via `docker compose exec collector python -m polestar.report`.** `docker-compose.yml` passes the report API key and `REPORT_*` settings to both `collector` and `app` (`app` still never receives your Polestar API credentials). `mise run report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
 

@@ -18,9 +18,6 @@ from polestar.views import activity_grid_chart, bar_chart, charging_notes, chips
 st.set_page_config(page_title="Polestar telemetry", page_icon=":material/electric_car:", layout="wide",
                    initial_sidebar_state="collapsed")
 st.markdown(theme.CSS, unsafe_allow_html=True)
-if os.environ.get("POLESTAR_DEMO") == "1":   # public demo (demo/Dockerfile): link back to the project
-    st.markdown(theme.demo_ribbon(os.environ.get("POLESTAR_DEMO_URL", "https://github.com/coulof/polestar-telemetry#quick-start")),
-                unsafe_allow_html=True)
 
 # Optional login (DASHBOARD_PASSWORD): nothing below runs, so no data is read, until the password is right.
 if admin.configured("viewer") and not admin.unlocked(st.session_state, scope="viewer"):
@@ -178,12 +175,10 @@ trip_table = all_trips[all_trips["start"] >= cutoff] if period_days and not all_
 sessions = all_sessions[all_sessions["start"] >= cutoff] if period_days and not all_sessions.empty else all_sessions
 sessions = derive.price_sessions(sessions, location, config.load(), battery, manual=manual_costs(), locations=manual_locations())
 
-MOCK = os.environ.get("POLESTAR_MOCK") == "1"   # design mock-up on synthetic data, never on the server
 REPORT_ON = config.load()["report"]["enabled"]   # [report] enabled = false hides the Report tab
 names = ["Now", "Report", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data"]
 if not REPORT_ON:
     names.remove("Report")
-names += ["Compare (mock)"] if MOCK else []
 tabs = dict(zip(names, st.tabs(names)))
 tab_now, tab_trips, tab_charge, tab_batt, tab_ins, tab_path, tab_air, tab_data = (
     tabs[n] for n in ("Now", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data"))
@@ -203,9 +198,8 @@ def show_report(rdb, pid, heading=None):
         if heading:               # the All view has no selector naming the period
             st.caption(heading)
         st.markdown(r["markdown"])
-    graded = f" Graded {r['score']}/10 by a second model call." if r["score"] is not None else ""
     st.caption(f"Report ({r['model']}) written on {r['created_at'][:10]} from estimated figures; "
-               f"only aggregates were sent, no VIN or coordinates.{graded}")
+               "only aggregates were sent, no VIN or coordinates.")
     with st.expander("Numbers behind it"):
         st.json(json.loads(r["stats"]), expanded=1)
 
@@ -213,21 +207,15 @@ def show_report(rdb, pid, heading=None):
 def _due_notice(out):
     gen = [r for r in out["results"] if r["status"] == "generated"]
     failed = [r for r in out["results"] if r["status"] == "failed"]
-    grade_errs = [r["period"] for r in gen if r["grade_error"]] + [p for p, _ in out["grade_errors"]]
-    graded = out["graded"]
     parts = []
     if gen:
         parts.append("Generated " + ", ".join(stats.label(r["period"]) for r in gen))
-    if graded:
-        parts.append("Graded " + ", ".join(stats.label(p) for p in graded))
     if failed:
         parts.append("Failed " + ", ".join(f"{stats.label(r['period'])} ({r['error']})" for r in failed))
-    if grade_errs:
-        parts.append("Could not grade " + ", ".join(stats.label(p) for p in grade_errs))
-    msg = ". ".join(parts) + "." if parts else "Nothing was due or ungraded."
-    if failed and not gen and not graded:
+    msg = ". ".join(parts) + "." if parts else "Nothing was due."
+    if failed and not gen:
         return "error", msg
-    if failed or grade_errs:
+    if failed:
         return "warning", msg
     return "success", msg
 
@@ -255,16 +243,12 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
             st.caption(f":material/key_off: {provider_err}. In Docker Compose, pass the API key to the `app` service and restart.")
         elif kind is None:
             due_ids = report.due(rdb, now_local)
-            ungraded_ids = report.ungraded(rdb)
             c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
             if due_ids:
                 c1.caption("Due: " + ", ".join(stats.label(p) for p in due_ids))
-            elif ungraded_ids:
-                c1.caption("Ungraded: " + ", ".join(stats.label(p) for p in ungraded_ids))
             else:
                 c1.caption("All ended periods with data already have reports.")
-            btn_label = "Run due reports" if due_ids else "Grade ungraded reports"
-            if c2.button(btn_label, key="report_gen_all", width="stretch", disabled=not (due_ids or ungraded_ids)) and admin.unlocked(st.session_state):
+            if c2.button("Run due reports", key="report_gen_all", width="stretch", disabled=not due_ids) and admin.unlocked(st.session_state):
                 if not report.RUN_LOCK.acquire(blocking=False):
                     st.info("A report is already being generated. Wait a moment and reload.", icon=":material/hourglass_top:")
                 else:
@@ -319,16 +303,10 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                             report.RUN_LOCK.release()
                         if res["status"] == "generated":
                             st.session_state[f"report_pick_{kind}"] = target
-                            if res["grade_error"]:
-                                st.session_state["report_notice"] = (
-                                    "warning",
-                                    f"Generated {ADJ[kind]} report for {stats.label(target)}, but could not grade it: {res['grade_error']}",
-                                )
-                            else:
-                                st.session_state["report_notice"] = (
-                                    "success",
-                                    f"Generated {ADJ[kind]} report for {stats.label(target)}.",
-                                )
+                            st.session_state["report_notice"] = (
+                                "success",
+                                f"Generated {ADJ[kind]} report for {stats.label(target)}.",
+                            )
                             st.rerun()
                         elif res["status"] == "failed":
                             if res["preserved"]:
@@ -398,15 +376,13 @@ if REPORT_ON:
                     st.warning(msg, icon=":material/warning:")
                 else:
                     st.error(msg, icon=":material/error:")
-            if kind is None:        # All: the best graded report of each kind (report.best)
+            if kind is None:        # All: the latest report of each kind
                 shown = 0
                 for k in stats.KINDS:
-                    top = report.best(rdb, k)
-                    if top:
+                    reports = report.list_reports(rdb, k)
+                    if reports:
                         st.subheader(ADJ[k].capitalize())
-                        head = (f"Best {k} · {stats.label(top['week'])} · {top['score']}/10: {top['score_note']}"
-                                if top["score"] is not None else f"Latest {k} (not graded yet) · {stats.label(top['week'])}")
-                        show_report(rdb, top["week"], head)
+                        show_report(rdb, reports[0]["week"], f"Latest {k} · {stats.label(reports[0]['week'])}")
                         shown += 1
                 if not shown:
                     cfg_r = config.load()
@@ -751,8 +727,3 @@ with tab_data:
         if raw is not None:
             raw.pop("vin", None)
             st.json(raw)
-
-if MOCK:
-    from polestar import mock_compare
-    with tabs["Compare (mock)"]:
-        mock_compare.render()

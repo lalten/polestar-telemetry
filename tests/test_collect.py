@@ -311,7 +311,7 @@ def test_run_checks_scheduled_reports_and_survives_errors(db, tmp_path, monkeypa
         calls.append(cfg["report"]["schedule"])
         if len(calls) == 1:
             raise RuntimeError("transient scheduler failure")
-        return {"results": [{"period": "2026-W20", "status": "generated"}], "graded": [], "grade_errors": []}
+        return {"results": [{"period": "2026-W20", "status": "generated"}]}
 
     monkeypatch.setattr(report, "maybe_run_scheduled", fake_sched)
     sleeps = []
