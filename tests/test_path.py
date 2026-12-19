@@ -1,7 +1,8 @@
 """Hero's Path: place labelling and stop derivation on small synthetic frames (made-up coordinates)."""
 import pandas as pd
+import pytest
 
-from polestar import config, path
+from polestar import collect, config, path
 
 HOME, FAR = (57.7000, 11.9000), (57.8000, 12.1000)
 CFG = {"locations": [{"name": "Home", "lat": HOME[0], "lon": HOME[1], "radius_m": 100}]}
@@ -139,3 +140,27 @@ def test_trail_figure_hides_slider_current_value():
     days = [pd.Timestamp("2026-11-10", tz="UTC")]
     fig = path.trail_figure(places, t, days)
     assert fig.layout.sliders[0].currentvalue.visible is False
+
+
+@pytest.fixture
+def db(tmp_path):
+    d = collect.connect(str(tmp_path / "t.db"))
+    yield d
+    d.close()
+
+
+def test_a_label_can_be_set_replaced_and_cleared(db):
+    assert path.load_labels(db) == {}
+    path.set_label(db, "57.7000,11.9000", "  Gym  ")
+    path.set_label(db, "57.8000,12.1000", "Parents")
+    path.set_label(db, "57.7000,11.9000", "Climbing\n  gym")        # replaced, whitespace tidied
+    assert path.load_labels(db) == {"57.7000,11.9000": "Climbing gym", "57.8000,12.1000": "Parents"}
+    path.clear_label(db, "57.7000,11.9000")
+    assert path.load_labels(db) == {"57.8000,12.1000": "Parents"}
+
+
+def test_an_empty_or_too_long_label_is_refused(db):
+    for bad in ("", "   ", "x" * (path.LABEL_MAX_LEN + 1)):
+        with pytest.raises(ValueError):
+            path.set_label(db, "57.7000,11.9000", bad)
+    assert path.load_labels(db) == {}

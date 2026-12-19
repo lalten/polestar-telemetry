@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-from polestar import admin, charging, config, costs, derive, insights, path, place_labels, report, stats, theme, views
+from polestar import admin, charging, config, costs, derive, insights, path, report, stats, theme, views
 from polestar.client import DOMAINS
 from polestar.collect import DB_PATH, connect
 from polestar.derive import CHARGING_STATES
@@ -433,7 +433,7 @@ with tab_trips:
         c[2].metric("Avg consumption (est.)", f"{kwh100:.1f} kWh/100 km" if pd.notna(kwh100) else "—", border=True,
                     help="From the SoC drop over trips with separate battery readings at both ends, excluding short trips, multi-hour gaps and trips with charging in between.")
         with closing(connect(DB_PATH)) as ldb:      # place names for the tooltip, as on the Path tab
-            positions, _, _ = path.label_positions(location, config.load(), place_labels.load(ldb))
+            positions, _, _ = path.label_positions(location, config.load(), path.load_labels(ldb))
         legs = trip_table.sort_values("start").reset_index(drop=True)
         legs = legs.assign(**path.stops(legs, positions)[["frm", "to"]])
         st.plotly_chart(views.distance_chart(legs, xrange), width="stretch")
@@ -654,7 +654,7 @@ with tab_ins:
 # ---- path ----------------------------------------------------------------
 with tab_path:
     with closing(connect(DB_PATH)) as ldb:
-        saved_labels = place_labels.load(ldb)
+        saved_labels = path.load_labels(ldb)
     path.render(trip_table, location, config.load(), period_days, LOCAL_TZ, saved_labels, DB_PATH)
 
 # ---- air quality ---------------------------------------------------------
