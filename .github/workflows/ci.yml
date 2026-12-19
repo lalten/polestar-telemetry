@@ -24,8 +24,13 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen
-      - run: uvx ruff check --select E9,F polestar app.py tests smoke.py
       - run: uv run pytest -q
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: j178/prek-action@v3.1.2
 
   image:
     runs-on: ubuntu-latest
@@ -55,7 +60,7 @@ jobs:
           docker run --rm polestar-telemetry:ci python -m polestar.freshness --check
 
   publish:
-    needs: [test, image]
+    needs: [test, lint, image]
     if: github.event_name == 'push' || inputs.push
     runs-on: ubuntu-latest
     permissions:
