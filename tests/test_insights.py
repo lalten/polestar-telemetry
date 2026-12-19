@@ -11,6 +11,11 @@ def test_real_range():
     assert abs(r["km_per_pct"] - 40 / 7) < 1e-9 and abs(r["range_100_km"] - 4000 / 7) < 1e-9
     assert insights.real_range(pd.DataFrame()) is None
 
+    with_invalid = trips.assign(kwh=[4.0, 1.6, float("nan")])
+    with_invalid.loc[0, "kwh"] = float("nan")
+    r2 = insights.real_range(with_invalid)
+    assert r2["trips"] == 1 and abs(r2["km_per_pct"] - 5.0) < 1e-9
+
 
 def test_capacity_trend_filters_small_sessions():
     s = pd.DataFrame({"start": ts(0, 100), "soc_start": [50, 50], "soc_end": [60, 52], "kwh_from_power": [8.0, 1.5]})

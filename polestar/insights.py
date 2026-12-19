@@ -11,6 +11,8 @@ def real_range(trips, min_soc_drop=2):
     if trips.empty:
         return None
     t = trips.dropna(subset=["soc_start", "soc_end", "km"])
+    if "kwh" in t:
+        t = t.dropna(subset=["kwh"])
     t = t[(t["soc_start"] - t["soc_end"]) >= min_soc_drop]
     if t.empty:
         return None

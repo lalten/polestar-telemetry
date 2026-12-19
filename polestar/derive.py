@@ -4,6 +4,7 @@ Snapshots are sparse and event-driven, so everything here is an estimate:
 energy comes from SoC deltas x battery capacity (BATTERY_KWH) or from
 integrating reported charging power.
 """
+from bisect import bisect_left
 from contextlib import closing
 import json
 import os
@@ -15,6 +16,8 @@ from .insights import DRIVING_MODES
 
 BATTERY_KWH = float(os.environ.get("BATTERY_KWH", 78))  # usable; unverified for this variant
 MIN_KM_FOR_ENERGY = 3      # SoC moves in 1 % steps (~0.8 kWh): shorter trips get no energy estimate
+MAX_TRIP_HOURS_FOR_ENERGY = 12  # longer driving windows usually mean a missed stop event / telemetry gap
+MAX_SOC_GAIN_PCT = 10      # downhill regen can gain SoC; larger gains signal an unrecorded charge
 TRIP_GAP_S = 15 * 60       # fallback (no usage-mode data): odometer readings further apart than this start a new trip
 CHARGE_GAP_S = 2 * 3600    # charging readings further apart than this start a new session
 CHARGING_STATES = {
@@ -108,6 +111,18 @@ def _trips_from_odometer(odometer):
     return pd.DataFrame(rows, columns=["start", "end", "km"])
 
 
+def _has_charging_between(charge_times, starts, ends):
+    """True for each (start, end) pair that encloses any timestamp in sorted `charge_times`."""
+    out = []
+    for s, e in zip(starts, ends):
+        if pd.isna(s) or pd.isna(e) or e < s:
+            out.append(False)
+            continue
+        i = bisect_left(charge_times, s)
+        out.append(i < len(charge_times) and charge_times[i] <= e)
+    return out
+
+
 def avg_consumption(trips):
     """kWh per 100 km over the trips that have an energy estimate (NaN when none do)."""
     valid = trips.dropna(subset=["kwh"]) if len(trips) else trips
@@ -130,15 +145,18 @@ def trips(odometer, battery, location=None, availability=None, battery_kwh=None)
     t["minutes"] = (t["end"] - t["start"]).dt.total_seconds() / 60
     t["avg_kmh"] = t["km"] / (t["minutes"] / 60)
     col = "batteryChargeLevelPercentage"
+    same_reading = pd.Series(False, index=t.index)
+    charged = pd.Series(False, index=t.index)
     if battery.empty or col not in battery:
         t["soc_start"] = t["soc_end"] = float("nan")
     else:
-        b = battery.assign(
-            at=battery["time"],
-            charging=battery["chargingStatusV2"].isin(CHARGING_STATES) if "chargingStatusV2" in battery else False,
-        )
+        status_ch = battery["chargingStatusV2"].isin(CHARGING_STATES) if "chargingStatusV2" in battery else False
+        power_ch = (pd.to_numeric(battery["chargingPowerWatts"], errors="coerce").fillna(0) > 0
+                    if "chargingPowerWatts" in battery else False)
+        b = battery.assign(at=battery["time"], charging=status_ch | power_ch)
         valid = b[col].notna()
-        t["soc_start"] = _asof(b[valid], t["start"], [col])[col].to_numpy()
+        start_m = _asof(b[valid], t["start"], [col, "at"])
+        t["soc_start"] = start_m[col].to_numpy()
         # Post-drive SoC stops at 10 min, the next drive, or charging start; pick the closer idle reading.
         before = _asof(b[valid & ~b["charging"]], t["end"], [col, "at"])
         after = _asof(b[valid | b["charging"]], t["end"], [col, "at", "charging"], "forward", "10min")
@@ -147,10 +165,21 @@ def trips(odometer, battery, location=None, availability=None, battery_kwh=None)
         closer_after = before[col].isna() | ((after_at - end) <= (end - before_at))
         use_after = after[col].notna() & ~after["charging"].eq(True) & ~(after_at > next_start) & closer_after
         t["soc_end"] = after[col].where(use_after, before[col]).to_numpy()
+        start_at = pd.to_datetime(start_m["at"], utc=True).astype("datetime64[ns, UTC]")
+        end_at = pd.to_datetime(after_at.where(use_after, before_at), utc=True).astype("datetime64[ns, UTC]")
+        charge_times = sorted(pd.to_datetime(b.loc[b["charging"], "at"], utc=True).astype("datetime64[ns, UTC]"))
+        same_reading = pd.Series((start_at.notna() & end_at.notna() & (end_at <= start_at)).to_numpy(), index=t.index)
+        charged = pd.Series(_has_charging_between(charge_times, start_at, end_at), index=t.index)
     t["kwh"] = (t["soc_start"] - t["soc_end"]) / 100 * (battery_kwh or BATTERY_KWH)
     t["kwh_per_100km"] = t["kwh"] / t["km"] * 100
-    short = t["km"] < MIN_KM_FOR_ENERGY
-    t.loc[short, ["kwh", "kwh_per_100km"]] = float("nan")
+    bad_energy = (
+        (t["km"] < MIN_KM_FOR_ENERGY)
+        | (t["minutes"] > MAX_TRIP_HOURS_FOR_ENERGY * 60)
+        | ((t["soc_end"] - t["soc_start"]) > MAX_SOC_GAIN_PCT)
+        | same_reading
+        | charged
+    )
+    t.loc[bad_energy, ["kwh", "kwh_per_100km"]] = float("nan")
     return t[cols]
 
 

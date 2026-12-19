@@ -287,3 +287,53 @@ def test_trip_soc_end_ignores_charging_and_respects_bounds():
     two_legs = derive.trips(odo([0, 20, 24, 40], [100_000, 120_000, 120_000, 130_000]), b,
                             availability=avail([0, 20, 24, 40], [DRIVE, STOP, DRIVE, STOP]))
     assert two_legs["soc_end"].tolist() == [65.0, 60.0]
+
+
+def test_charging_between_soc_readings_blanks_energy_but_keeps_trip():
+    ch, idle = "CHARGING_STATUS_V2_CHARGING", "CHARGING_STATUS_V2_IDLE"
+    # 6-hour bridged window with a charging session in the middle and a net SoC drop at the ends
+    o, a = odo([0, 360], [100_000, 180_000]), avail([0, 360], [DRIVE, STOP])
+    by_status = derive.trips(o, bat([0, 120, 180, 360], [70, 50, 80, 65], [idle, ch, ch, idle]), availability=a)
+    assert len(by_status) == 1 and by_status.loc[0, "km"] == 80.0
+    assert by_status.loc[0, "soc_start"] == 70 and by_status.loc[0, "soc_end"] == 65
+    assert pd.isna(by_status.loc[0, "kwh"]) and pd.isna(by_status.loc[0, "kwh_per_100km"])
+    assert pd.isna(derive.avg_consumption(by_status))
+
+    # Same case detected only by positive chargingPowerWatts
+    by_watts = derive.trips(o, bat([0, 120, 360], [70, 60, 65], [idle, idle, idle], [0, 11000, 0]), availability=a)
+    assert len(by_watts) == 1 and pd.isna(by_watts.loc[0, "kwh"])
+
+    # soc_start itself came from a mid-charge reading shortly before the drive started
+    pre_drive = derive.trips(odo([10, 30], [100_000, 120_000]),
+                             bat([0, 30], [60, 62], [ch, idle], [7000, 0]),
+                             availability=avail([10, 30], [DRIVE, STOP]))
+    assert len(pre_drive) == 1 and pre_drive.loc[0, "km"] == 20.0
+    assert pd.isna(pre_drive.loc[0, "kwh"]) and pd.isna(pre_drive.loc[0, "kwh_per_100km"])
+
+
+def test_same_battery_reading_at_both_ends_blanks_energy():
+    o, a = odo([0, 20], [100_000, 115_000]), avail([0, 20], [DRIVE, STOP])
+    t = derive.trips(o, bat([0], [80]), availability=a)
+    assert len(t) == 1 and t.loc[0, "km"] == 15.0
+    assert pd.isna(t.loc[0, "kwh"]) and pd.isna(t.loc[0, "kwh_per_100km"])
+
+
+def test_long_bridged_driving_window_blanks_energy_but_keeps_trip():
+    mins = 13_253  # ~9.2 days, like a missed end-of-drive event
+    o, a = odo([0, mins], [100_000, 431_900]), avail([0, mins], [DRIVE, STOP])
+    t = derive.trips(o, bat([0, mins], [70, 65]), availability=a)
+    assert len(t) == 1 and abs(t.loc[0, "km"] - 331.9) < 1e-9
+    assert pd.isna(t.loc[0, "kwh"]) and pd.isna(t.loc[0, "kwh_per_100km"])
+
+
+def test_soc_gain_cap_blocks_unrecorded_charge_but_allows_downhill_regen(monkeypatch):
+    monkeypatch.setattr(derive, "BATTERY_KWH", 80)
+    o, a = odo([0, 60], [100_000, 120_000]), avail([0, 60], [DRIVE, STOP])
+    unrecorded = derive.trips(o, bat([0, 60], [70, 85]), availability=a)
+    assert len(unrecorded) == 1 and unrecorded.loc[0, "km"] == 20.0
+    assert pd.isna(unrecorded.loc[0, "kwh"]) and pd.isna(unrecorded.loc[0, "kwh_per_100km"])
+
+    downhill = derive.trips(odo([0, 25], [100_000, 120_000]), bat([0, 25], [60, 65]),
+                            availability=avail([0, 25], [DRIVE, STOP]))
+    assert len(downhill) == 1 and abs(downhill.loc[0, "kwh"] - (-4.0)) < 1e-9
+    assert abs(downhill.loc[0, "kwh_per_100km"] - (-20.0)) < 1e-9
