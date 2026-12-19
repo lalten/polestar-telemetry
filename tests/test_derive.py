@@ -352,3 +352,22 @@ def test_soc_gain_cap_blocks_unrecorded_charge_but_allows_downhill_regen(monkeyp
                             availability=avail([0, 25], [DRIVE, STOP]))
     assert len(downhill) == 1 and abs(downhill.loc[0, "kwh"] - (-4.0)) < 1e-9
     assert abs(downhill.loc[0, "kwh_per_100km"] - (-20.0)) < 1e-9
+
+
+def test_driving_window_closes_on_non_driving_availability_without_usage_mode():
+    # sparse pattern: a drive, then NO_INTERNET / AVAILABLE events without usageMode, days before ABANDONED
+    a = pd.DataFrame({
+        "time": ts(0, 45, 70, 5000),
+        "usageMode": [DRIVE, None, None, "USAGE_MODE_ABANDONED"],
+        "availabilityStatus": ["AVAILABILITY_STATUS_UNAVAILABLE", "AVAILABILITY_STATUS_UNAVAILABLE",
+                               "AVAILABILITY_STATUS_AVAILABLE", "AVAILABILITY_STATUS_AVAILABLE"],
+        "unavailableReason": ["UNAVAILABLE_REASON_CAR_IN_USE", "UNAVAILABLE_REASON_NO_INTERNET", None, None],
+    })
+    t = derive.trips(odo([0, 30, 5000], [100_000, 120_000, 450_000]), bat([0, 45], [70, 66]), availability=a)
+    assert len(t) == 1 and t.loc[0, "km"] == 20.0 and t.loc[0, "minutes"] == 45.0
+
+    # an AVAILABLE row without usageMode ends the drive too
+    a2 = pd.DataFrame({"time": ts(0, 25), "usageMode": [DRIVE, None],
+                       "availabilityStatus": ["AVAILABILITY_STATUS_AVAILABLE"] * 2})
+    t2 = derive.trips(odo([0, 24], [100_000, 112_000]), bat([0, 25], [80, 77]), availability=a2)
+    assert len(t2) == 1 and t2.loc[0, "km"] == 12.0 and t2.loc[0, "minutes"] == 25.0
