@@ -6,7 +6,7 @@ Start with the [README](README.md) or the [code map](docs/development.md#layout)
 
 ## Working here
 
-- Never read, print, or commit `.env`, `config.toml`, `data/`, or `export/`.
+- Never read, print, or commit `.env`, `config.toml`, `secrets.toml`, `.streamlit/secrets.toml`, `data/`, or `export/`.
   Use synthetic data in tests, screenshots, and demos. Show field names or counts,
   not private values. Never include VINs or coordinates in report inputs.
 - Commit, push, deploy, contact external services, or install system packages only
@@ -20,9 +20,10 @@ Start with the [README](README.md) or the [code map](docs/development.md#layout)
 
 ## Invariants
 
-- **Dashboard access:** Read data only after the viewer login gate. Check
-  `admin.unlocked(st.session_state)` immediately before every dashboard write;
-  editing stays off when `ADMIN_PASSWORD` is unset.
+- **Dashboard access:** Read data only after the OIDC viewer gate. Check
+  `auth.can_edit(DB_PATH)` immediately before every dashboard write; fail closed
+  (block both reading and editing) when OIDC `[auth]` is not configured in
+  `secrets.toml`. Keep `users` emails out of `stats.py` reports.
 - **Telemetry:** Events are sparse and stored in UTC. Align them with `derive._asof`;
   show local times using the configured timezone. One `usageMode` driving window
   is one trip; use odometer gaps only without usage-mode data. Parked positions

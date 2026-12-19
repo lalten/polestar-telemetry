@@ -8,7 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from polestar import admin, charging, config, theme
+from polestar import auth, charging, config, theme
 
 
 def rgba(hex_color, alpha):
@@ -304,26 +304,9 @@ def charging_notes(db, b, charging_now, now, cfg, location):
     return notes
 
 
-def admin_gate(key, off_caption=None):
-    """Gate an editing panel behind ADMIN_PASSWORD; returns True when unlocked."""
-    if admin.unlocked(st.session_state):
+def admin_gate(db_path):
+    """Gate an editing panel behind OIDC admin access; returns True when the signed-in user is an admin."""
+    if auth.can_edit(db_path):
         return True
-    if not admin.configured():
-        st.caption(off_caption or ":material/lock: Editing is off. Set `ADMIN_PASSWORD` in `.env` and restart to enable it.")
-        return False
-    with st.form(f"admin_unlock_{key}", clear_on_submit=True, border=False):
-        pw = st.text_input("Admin password", type="password", key=f"admin_pw_{key}", max_chars=admin.MAX_PASSWORD_BYTES)
-        if st.form_submit_button("Unlock"):
-            problem = admin.unlock(st.session_state, pw)
-            if problem:
-                st.error(problem)
-            else:
-                st.rerun()
+    st.caption(":material/lock: Admin access is required to make changes.")
     return False
-
-
-def admin_lock_button(key):
-    """Render the tertiary Lock button that ends the current admin unlock session."""
-    if st.button("Lock", key=f"admin_lock_{key}", type="tertiary"):
-        admin.lock(st.session_state)
-        st.rerun()

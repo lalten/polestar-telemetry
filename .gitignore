@@ -4,4 +4,6 @@ data/
 __pycache__/
 export/
 /config.toml
+/secrets.toml
+.streamlit/secrets.toml
 .DS_Store

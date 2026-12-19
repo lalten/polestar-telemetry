@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-from polestar import admin, charging, config, costs, derive, insights, path, report, stats, theme, views
+from polestar import auth, charging, config, costs, derive, insights, path, report, stats, theme, views
 from polestar.client import DOMAINS
 from polestar.collect import DB_PATH, connect
 from polestar.derive import CHARGING_STATES
@@ -19,19 +19,30 @@ st.set_page_config(page_title="Polestar telemetry", page_icon=":material/electri
                    initial_sidebar_state="collapsed")
 st.markdown(theme.CSS, unsafe_allow_html=True)
 
-# Optional login (DASHBOARD_PASSWORD): nothing below runs, so no data is read, until the password is right.
-if admin.configured("viewer") and not admin.unlocked(st.session_state, scope="viewer"):
+def _auth_gate(error=None, caption=None, action=None):
     _, mid, _ = st.columns([1, 2, 1])
-    with mid, st.form("login"):
+    with mid, st.container(border=True):
         st.subheader("Polestar telemetry")
-        pw = st.text_input("Password", type="password", max_chars=admin.MAX_PASSWORD_BYTES)
-        if st.form_submit_button("Sign in", width="stretch"):
-            problem = admin.unlock(st.session_state, pw, scope="viewer")
-            if problem:
-                st.error(problem, icon=":material/lock:")
-            else:
-                st.rerun()
+        if error:
+            st.error(error, icon=":material/lock:")
+        if caption:
+            st.caption(caption)
+        if action == "login" and st.button("Sign in", width="stretch"):
+            st.login()
+        elif action == "logout" and st.button("Sign out", width="stretch"):
+            st.logout()
     st.stop()
+
+
+# OIDC login gate: nothing below runs, so no data is read, until an allowed user is signed in.
+if not auth.configured():
+    _auth_gate("Authentication is not configured. Add `[auth]` to `secrets.toml` to enable sign-in.")
+if auth.current_user() is None:
+    _auth_gate(action="login")
+if not (email := auth.user_email()):
+    _auth_gate("Your identity provider did not return a verified email address.", action="logout")
+if not auth.can_view(DB_PATH):
+    _auth_gate("You are not authorized to view this dashboard.", caption=f"Signed in as {email}", action="logout")
 
 LOCAL_TZ = ZoneInfo(config.load()["timezone"])   # not the machine's: the server container runs in UTC
 
@@ -64,7 +75,7 @@ def load_all(path, tz, vin=None):
 
 @st.fragment(run_every=60)
 def now_tab():
-    if admin.configured("viewer") and not admin.unlocked(st.session_state, scope="viewer"):
+    if not auth.can_view(DB_PATH):
         st.rerun(scope="app")
     cfg = config.load()
     data, _ = load_all(DB_PATH, tz=cfg["timezone"], vin=cfg["vin"])
@@ -142,16 +153,20 @@ with st.sidebar:
                     help="Used to turn SoC changes into kWh. Estimate.")   # per session: not a shared module global
     if st.button("Reload data"):
         st.cache_data.clear()
-    if admin.configured("viewer") and st.button("Sign out"):
-        admin.lock(st.session_state, scope="viewer")
-        st.rerun()
+    role_label = "Admin" if auth.can_edit(DB_PATH) else "Viewer"
+    name = auth.display_name()
+    signed_email = auth.user_email()
+    who = f"{name} ({signed_email})" if name and name.lower() != signed_email else (signed_email or name)
+    st.caption(f"Signed in as {who} · {role_label}")
+    if st.button("Sign out"):
+        st.logout()
 
 st.title("Polestar 2")
 # on the page, not in the collapsed sidebar: it filters six tabs, so the chosen period stays in view
 period_days = st.segmented_control("Period", [1, 7, 30, 90, 365, 0], default=30, required=True, key="period",
                                    format_func=lambda d: "All" if d == 0 else "1 year" if d == 365 else "1 day" if d == 1 else f"{d} days",
                                    label_visibility="collapsed",
-                                   help="Filters Trips, Charging, Battery, Insights, Path and Air. Now, Report and Data always show the latest.")
+                                   help="Filters Trips, Charging, Battery, Insights, Path and Air.")
 
 if not os.path.exists(DB_PATH):
     st.error(f"No database at {DB_PATH}. Run `mise run collect` first.")
@@ -175,10 +190,13 @@ trip_table = all_trips[all_trips["start"] >= cutoff] if period_days and not all_
 sessions = all_sessions[all_sessions["start"] >= cutoff] if period_days and not all_sessions.empty else all_sessions
 sessions = derive.price_sessions(sessions, location, config.load(), battery, manual=manual_costs(), locations=manual_locations())
 
+IS_ADMIN = auth.can_edit(DB_PATH)
 REPORT_ON = config.load()["report"]["enabled"]   # [report] enabled = false hides the Report tab
 names = ["Now", "Report", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data"]
 if not REPORT_ON:
     names.remove("Report")
+if IS_ADMIN:
+    names.append("Users")
 tabs = dict(zip(names, st.tabs(names)))
 tab_now, tab_trips, tab_charge, tab_batt, tab_ins, tab_path, tab_air, tab_data = (
     tabs[n] for n in ("Now", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data"))
@@ -222,9 +240,9 @@ def _due_notice(out):
 
 def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now_local, expanded=None):
     if expanded is None:
-        expanded = not reports and admin.configured()
+        expanded = not reports and auth.can_edit(DB_PATH)
     with st.expander("Generate report", expanded=expanded):
-        if not views.admin_gate("report", off_caption=":material/lock: Report generation from the dashboard is off. Set `ADMIN_PASSWORD` in `.env` and restart to enable it."):
+        if not views.admin_gate(DB_PATH):
             return
         cfg = config.load()
         model_label, provider_err = report.provider_status(cfg)
@@ -237,7 +255,7 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                 c1.caption("Due: " + ", ".join(stats.label(p) for p in due_ids))
             else:
                 c1.caption("All ended periods with data already have reports.")
-            if c2.button("Run due reports", key="report_gen_all", width="stretch", disabled=not due_ids) and admin.unlocked(st.session_state):
+            if c2.button("Run due reports", key="report_gen_all", width="stretch", disabled=not due_ids) and auth.can_edit(DB_PATH):
                 if not report.RUN_LOCK.acquire(blocking=False):
                     st.info("A report is already being generated. Wait a moment and reload.", icon=":material/hourglass_top:")
                 else:
@@ -281,7 +299,7 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                                       key=f"report_gen_pick_{kind}")
                 is_regen = target in existing
                 btn_label = "Regenerate report" if is_regen else "Generate report"
-                if c2.button(btn_label, key=f"report_gen_{kind}", width="stretch") and admin.unlocked(st.session_state):
+                if c2.button(btn_label, key=f"report_gen_{kind}", width="stretch") and auth.can_edit(DB_PATH):
                     if not report.RUN_LOCK.acquire(blocking=False):
                         st.info("A report is already being generated. Wait a moment and reload.", icon=":material/hourglass_top:")
                     else:
@@ -328,7 +346,7 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                 key="report_sched_time",
                 disabled=not auto_on,
             )
-            if s2.button("Save schedule", key="report_sched_save", width="stretch") and admin.unlocked(st.session_state):
+            if s2.button("Save schedule", key="report_sched_save", width="stretch") and auth.can_edit(DB_PATH):
                 report.set_schedule(rdb, auto_on, f"{run_t.hour:02d}:{run_t.minute:02d}")
                 msg = (f"Automatic reports set to {run_t.hour:02d}:{run_t.minute:02d} ({cfg['report']['timezone']})."
                        if auto_on else "Automatic reports turned off.")
@@ -339,7 +357,6 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                 st.caption(f"Daily at {sched['time']} {cfg['report']['timezone']}{checked}. Applies on the next collector poll.")
             else:
                 st.caption(f"Automatic reports are off{checked}. Applies on the next collector poll.")
-        views.admin_lock_button("report")
 
 
 if REPORT_ON:
@@ -371,10 +388,10 @@ if REPORT_ON:
                     base = (f"No report yet. The collector checks daily at {sched['time']} ({cfg_r['report']['timezone']}) "
                             "and writes each weekly, monthly, quarterly and yearly report once it ends"
                             if sched["enabled"] else "No report yet. Automatic report scheduling is off")
-                    hint = "; generate one below." if admin.configured() else "."
+                    hint = "; generate one below." if IS_ADMIN else "."
                     empty(base + hint, ":material/auto_awesome:")
                 report_admin_panel(rdb, None, [], None, all_trips, all_sessions, now_local,
-                                   expanded=(shown == 0) and admin.configured())
+                                   expanded=(shown == 0) and IS_ADMIN)
             else:
                 reports = report.list_reports(rdb, kind)
                 failure = report.latest_failure(rdb, kind)
@@ -388,7 +405,7 @@ if REPORT_ON:
                     ends = stats.bounds(stats.period_id(kind, now_local.date()))[2]
                     base = (f"No {ADJ[kind]} report yet. The first is written on {ends:%-d %b %Y}, once the current {kind} ends"
                             if sched["enabled"] else f"No {ADJ[kind]} report yet. Automatic report scheduling is off")
-                    hint = "; generate one below." if admin.configured() else "."
+                    hint = "; generate one below." if IS_ADMIN else "."
                     empty(base + hint, ":material/auto_awesome:")
                 else:
                     ids = [r["week"] for r in reports]
@@ -477,7 +494,7 @@ with tab_charge:
                    f"{s['kwh_from_power']:.1f} kWh from power / {s['kwh_from_soc']:.1f} kWh from SoC. "
                    f"{place}: {cost}.")
         with st.expander("Correct the location or cost", expanded=bool(s["manual"] or s["location_manual"])):
-            if views.admin_gate("charging"):
+            if views.admin_gate(DB_PATH):
                 sk = costs.key(s["start"])
                 names = [x["name"] for x in config.load()["locations"]]
                 other = "Other place…"
@@ -491,7 +508,7 @@ with tab_charge:
                                          "A cost you enter below still wins.")
                 label = l2.text_input("Name", value=cur if cur and cur not in names else "", key=f"locname_{sk}",
                                       max_chars=costs.MAX_LOCATION, disabled=pick != other, placeholder="e.g. Ionity A7")
-                if l3.button("Save location", key=f"saveloc_{sk}", width="stretch", disabled=pick is None) and admin.unlocked(st.session_state):
+                if l3.button("Save location", key=f"saveloc_{sk}", width="stretch", disabled=pick is None) and auth.can_edit(DB_PATH):
                     try:
                         with closing(connect(DB_PATH)) as wdb:
                             costs.set_location(wdb, sk, label if pick == other else pick)
@@ -500,7 +517,7 @@ with tab_charge:
                     else:
                         st.session_state.pop(f"cost_{sk}", None)     # the amount field shows the new estimate
                         st.rerun()
-                if l4.button("Use detected", key=f"resetloc_{sk}", width="stretch", disabled=not s["location_manual"]) and admin.unlocked(st.session_state):
+                if l4.button("Use detected", key=f"resetloc_{sk}", width="stretch", disabled=not s["location_manual"]) and auth.can_edit(DB_PATH):
                     with closing(connect(DB_PATH)) as wdb:
                         costs.clear_location(wdb, sk)
                     for k in (f"loc_{sk}", f"locname_{sk}", f"cost_{sk}"):
@@ -510,16 +527,15 @@ with tab_charge:
                 amount = c1.number_input("Total paid (€)", min_value=0.0, step=0.5, format="%.2f", key=f"cost_{sk}",
                                          value=max(0.0, float(s["cost"])) if pd.notna(s["cost"]) and math.isfinite(s["cost"]) else 0.0,
                                          help="What you actually paid for this session, fees included. It replaces the estimate here and in the weekly report.")
-                if c2.button("Save", key=f"save_{sk}", width="stretch") and admin.unlocked(st.session_state):
+                if c2.button("Save", key=f"save_{sk}", width="stretch") and auth.can_edit(DB_PATH):
                     with closing(connect(DB_PATH)) as wdb:
                         costs.set_cost(wdb, sk, amount)
                     st.rerun()
-                if c3.button("Use estimate", key=f"reset_{sk}", width="stretch", disabled=not s["manual"]) and admin.unlocked(st.session_state):
+                if c3.button("Use estimate", key=f"reset_{sk}", width="stretch", disabled=not s["manual"]) and auth.can_edit(DB_PATH):
                     with closing(connect(DB_PATH)) as wdb:
                         costs.clear(wdb, sk)
                     st.session_state.pop(f"cost_{sk}", None)
                     st.rerun()
-                views.admin_lock_button("charging")
         with st.expander("Table"):
             views.table(sessions)
 
@@ -695,3 +711,65 @@ with tab_data:
         if raw is not None:
             raw.pop("vin", None)
             st.json(raw)
+
+# ---- users ---------------------------------------------------------------
+if IS_ADMIN:
+    with tabs["Users"], closing(connect(DB_PATH)) as udb:
+        me = auth.user_email()
+        notice = st.session_state.pop("users_notice", None)
+        if notice:
+            level, msg = notice
+            if level == "success":
+                st.success(msg, icon=":material/check_circle:")
+            elif level == "error":
+                st.error(msg, icon=":material/error:")
+            else:
+                st.info(msg, icon=":material/info:")
+
+        with st.form("invite_user", clear_on_submit=True, border=True):
+            c1, c2, c3 = st.columns([3, 1, 1], vertical_alignment="bottom")
+            email_in = c1.text_input("Email", placeholder="name@example.com", max_chars=auth.MAX_EMAIL)
+            make_admin = c2.checkbox("Admin")
+            if c3.form_submit_button("Add user", width="stretch") and auth.can_edit(DB_PATH):
+                try:
+                    saved_email = auth.upsert_user(udb, email_in, is_admin=make_admin, actor_email=me)
+                except ValueError as e:
+                    st.error(str(e))
+                else:
+                    st.session_state["users_notice"] = ("success", f"Added {saved_email}.")
+                    st.rerun()
+            st.caption("Added users can sign in with your OIDC provider using this email. Share the dashboard URL with them.")
+
+        boot = sorted(auth.bootstrap_admins())
+        db_users = [u for u in auth.list_users(udb) if u["email"] not in boot]
+        st.subheader("Allowed users")
+        for b_email in boot:
+            with st.container(border=True):
+                c1, c2 = st.columns([4, 1], vertical_alignment="center")
+                c1.markdown(b_email + (" · you" if b_email == me else ""))
+                c2.markdown(":gray-badge[Admin · config]")
+        for u in db_users:
+            with st.container(border=True):
+                c1, c2, c3 = st.columns([3, 1, 1], vertical_alignment="center")
+                c1.markdown(u["email"] + (" · you" if u["email"] == me else ""))
+                c1.caption(("Admin" if u["is_admin"] else "Viewer") + f" · added {u['added_at'][:10]}")
+                role_btn = "Revoke admin" if u["is_admin"] else "Make admin"
+                if c2.button(role_btn, key=f"user_role_{u['email']}", disabled=(u["email"] == me), width="stretch") and auth.can_edit(DB_PATH):
+                    try:
+                        auth.upsert_user(udb, u["email"], is_admin=not u["is_admin"], actor_email=me)
+                    except ValueError as e:
+                        st.error(str(e))
+                    else:
+                        new_role = "viewer" if u["is_admin"] else "admin"
+                        st.session_state["users_notice"] = ("success", f"Updated {u['email']} to {new_role}.")
+                        st.rerun()
+                if c3.button("Remove", key=f"user_rm_{u['email']}", disabled=(u["email"] == me), width="stretch") and auth.can_edit(DB_PATH):
+                    try:
+                        auth.remove_user(udb, u["email"], actor_email=me)
+                    except ValueError as e:
+                        st.error(str(e))
+                    else:
+                        st.session_state["users_notice"] = ("success", f"Removed {u['email']}.")
+                        st.rerun()
+        if not db_users:
+            st.caption("No invited users yet.")

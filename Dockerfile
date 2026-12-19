@@ -22,4 +22,4 @@ VOLUME /data
 EXPOSE 8501
 
 # default: dashboard; the collector service overrides the command
-CMD ["streamlit", "run", "app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true", "--browser.gatherUsageStats=false"]
+CMD ["streamlit", "run", "app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true", "--browser.gatherUsageStats=false", "--secrets.files=/data/secrets.toml", "--secrets.files=/app/.streamlit/secrets.toml"]

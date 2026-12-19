@@ -52,6 +52,11 @@ erDiagram
         TEXT label "name shown on the Path tab"
         TEXT updated_at
     }
+    users {
+        TEXT email PK "lowercased email allowed to sign in via OIDC"
+        INTEGER is_admin "1 = admin, 0 = viewer"
+        TEXT added_at
+    }
 
     reports |o..o| report_failures : "same week; a stored report clears the failure"
     snapshots }o..o| session_costs : "derived charge session starts at start_ts"
@@ -67,12 +72,13 @@ Dotted lines are conventions kept by the code, not foreign keys: SQLite is not a
 |---|---|---|
 | `snapshots` | collector (`collect.store`) | One row per telemetry event, the payload untouched. Deduplicated on `(vin, domain, event_id)`, so a poll that sees nothing new inserts nothing. Indexed on `(vin, domain, ts)`. |
 | `poll_status` | collector (`collect_once`) | A single row: the time of the last poll that fetched data. Liveness comes from this, not from the newest event, because a parked car sends nothing for hours. |
-| `reports` | collector scheduler or dashboard, behind the admin password (`report.store`) | The period summaries, one per period id (`week` column: `2026-W47`, `2026-11`, `2026-Q4` or `2026`), and the aggregates each was written from. No VIN or coordinates. |
+| `reports` | collector scheduler or dashboard, behind OIDC admin access (`report.store`) | The period summaries, one per period id (`week` column: `2026-W47`, `2026-11`, `2026-Q4` or `2026`), and the aggregates each was written from. No VIN or coordinates. |
 | `report_failures` | collector scheduler or dashboard (`report.record_failure`) | A period whose report could not be written; shown as a warning on the Report tab until that period has a report. |
-| `report_schedule` | collector scheduler and dashboard, behind the admin password (`report.py`) | Daily automatic report schedule (`enabled`, `run_time`; defaults to enabled at `08:15`) and the local `last_run_date`. |
-| `session_costs` | dashboard, behind the admin password (`costs.py`) | What you actually paid for a charge session, which replaces the tariff estimate. |
-| `session_locations` | dashboard, behind the admin password (`costs.py`) | Where a charge session really was, which replaces the detected place: a `config.toml` location name (priced with its tariff and fee) or any other label (priced at the default price). |
-| `place_labels` | dashboard, behind the admin password (`path.py`) | A name for a place the Path tab grouped automatically. |
+| `report_schedule` | collector scheduler and dashboard, behind OIDC admin access (`report.py`) | Daily automatic report schedule (`enabled`, `run_time`; defaults to enabled at `08:15`) and the local `last_run_date`. |
+| `session_costs` | dashboard, behind OIDC admin access (`costs.py`) | What you actually paid for a charge session, which replaces the tariff estimate. |
+| `session_locations` | dashboard, behind OIDC admin access (`costs.py`) | Where a charge session really was, which replaces the detected place: a `config.toml` location name (priced with its tariff and fee) or any other label (priced at the default price). |
+| `place_labels` | dashboard, behind OIDC admin access (`path.py`) | A name for a place the Path tab grouped automatically. |
+| `users` | dashboard Users tab, behind OIDC admin access (`auth.py`) | Emails allowed to sign in via OIDC, with `is_admin` role. Bootstrap admins come from `ADMIN_EMAILS` / `[auth] admins`. Never read in report stats. |
 
 ## Snapshot domains
 

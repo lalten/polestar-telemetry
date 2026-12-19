@@ -14,9 +14,9 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from . import admin, config, theme
+from . import auth, config, theme
 from .collect import connect
-from .views import admin_gate, admin_lock_button, empty, rgba, table
+from .views import admin_gate, empty, rgba, table
 
 CLUSTER_M = 150          # parked positions closer than this (and outside any configured location) are one place
 MAX_DAYS = 60            # the day scrubber holds one Plotly frame per day, so keep it light
@@ -284,17 +284,17 @@ def day_range(first, today, n):
 
 
 def edit_labels(seeds, saved, arrivals, db_path):
-    """Name a grouped place, behind the admin password (the same session unlock as the manual charge costs)."""
+    """Name a grouped place, behind OIDC admin access."""
     if not seeds:
         st.caption("Every place already has a name from config.toml.")
-    elif admin_gate("path"):
+    elif admin_gate(db_path):
         name = st.selectbox("Place", list(seeds), key="path_label_pick",
                             format_func=lambda n: f"{n} ({int(arrivals.get(n, 0))} arrivals)")
         seed = seeds[name]
         c1, c2, c3 = st.columns([2, 1, 1], vertical_alignment="bottom")
         text = c1.text_input("Label", value=saved.get(seed, ""), key=f"path_label_{seed}", max_chars=LABEL_MAX_LEN,
                              help="A name for this place, such as Gym or Parents. It replaces the automatic name here.")
-        if c2.button("Save label", key="path_label_save", width="stretch") and admin.unlocked(st.session_state):
+        if c2.button("Save label", key="path_label_save", width="stretch") and auth.can_edit(db_path):
             try:
                 with closing(connect(db_path)) as wdb:
                     set_label(wdb, seed, text)
@@ -302,12 +302,11 @@ def edit_labels(seeds, saved, arrivals, db_path):
                 st.error(str(e))
             else:
                 st.rerun()
-        if c3.button("Remove label", key="path_label_clear", width="stretch", disabled=seed not in saved) and admin.unlocked(st.session_state):
+        if c3.button("Remove label", key="path_label_clear", width="stretch", disabled=seed not in saved) and auth.can_edit(db_path):
             with closing(connect(db_path)) as wdb:
                 clear_label(wdb, seed)
             st.session_state.pop(f"path_label_{seed}", None)
             st.rerun()
-        admin_lock_button("path")
 
 
 def render(trip_table, location, cfg, period_days, tz, saved=None, db_path=None):
