@@ -4,7 +4,9 @@ import argparse
 import hashlib
 import json
 import os
+import signal
 import sqlite3
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -240,7 +242,7 @@ def is_active(db, vin=None):
     return bool(avail and avail[0] in ("USAGE_MODE_DRIVING", "USAGE_MODE_ACTIVE", "USAGE_MODE_ENGINE_ON"))
 
 
-def run(client, db, interval=None, interval_active=None, once=False):
+def run(client, db, interval=None, interval_active=None, once=False, stop=None):
     stale = False
     last_freshness = 0.0
     streak = 0
@@ -317,7 +319,11 @@ def run(client, db, interval=None, interval_active=None, once=False):
                     )
         except (RuntimeError, sqlite3.Error, ValueError) as e:
             print(stamp, "report scheduler error:", _format_error(e), flush=True)
-        time.sleep(wait if wait is not None else (active if is_active(db) else idle))
+        delay = wait if wait is not None else (active if is_active(db) else idle)
+        if stop is None:
+            time.sleep(delay)
+        elif stop.wait(delay):
+            break
 
 
 def main():
@@ -331,6 +337,8 @@ def main():
     ap.add_argument("--interval-active", type=int, help="seconds while driving or DC charging (overrides config.toml)")
     args = ap.parse_args()
 
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
     client = PolestarClient(allow_unconfigured=True) if args.loop else PolestarClient()
     run(
         client,
@@ -338,6 +346,7 @@ def main():
         interval=args.interval,
         interval_active=args.interval_active,
         once=args.once,
+        stop=stop,
     )
 
 

@@ -1,0 +1,108 @@
+"""Docker Compose E2E checks executed inside the `e2e` service."""
+
+import gzip
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import httpx
+
+VIN = "E2EVIN00000000001"
+APP_URL = "http://app:8501"
+MOCK_URL = "http://mock:8080"
+DB_PATH = Path("/data/telemetry.db")
+BACKUP_DIR = Path("/data/backups")
+
+
+def mock_requests():
+    r = httpx.get(f"{MOCK_URL}/_mock/requests", timeout=5)
+    r.raise_for_status()
+    return r.json()
+
+
+def wait_until(predicate, desc, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        val = predicate()
+        if val:
+            return val
+        time.sleep(0.5)
+    raise AssertionError(f"timed out waiting for {desc}")
+
+
+# 1. App health
+assert httpx.get(f"{APP_URL}/_stcore/health", timeout=5).status_code == 200
+print("OK: app health")
+
+# 2. Collector polling, WAL mode, and freshness
+avail_path = f"/v1/vehicles/{VIN}/telemetry/availability"
+
+
+def two_polls():
+    reqs = mock_requests()
+    return reqs if sum(1 for r in reqs if r["path"] == avail_path) >= 2 else None
+
+
+reqs = wait_until(two_polls, "2 poll cycles")
+paths = {req["path"] for req in reqs}
+for expected in (
+    "/token",
+    "/v1/vehicles",
+    f"/v1/vehicles/{VIN}/charging/charge-locations",
+    f"/v1/vehicles/{VIN}/telemetry/battery",
+    f"/v1/vehicles/{VIN}/telemetry/odometer",
+):
+    assert expected in paths, f"missing {expected}"
+
+with sqlite3.connect(DB_PATH) as db:
+    assert db.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+    ids = {r[0] for r in db.execute("SELECT event_id FROM snapshots")}
+    for event_id in ("bat-1", "bat-2", "odo-1", "odo-2", "avail-1", "avail-2", "loc-1", "loc-2"):
+        assert event_id in ids, ids
+    last_ok = db.execute("SELECT last_ok FROM poll_status WHERE id = 1").fetchone()
+    assert last_ok and last_ok[0] is not None
+
+fresh = subprocess.run([sys.executable, "-m", "polestar.freshness"], capture_output=True, text=True, check=True)
+assert int(fresh.stdout.strip()) >= 0
+assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"]).returncode == 0
+print("OK: collector polling, WAL, freshness")
+
+# 3. Heartbeat and automatic/streamed backups
+wait_until(lambda: any(r["path"] == "/heartbeat" for r in mock_requests()), "/heartbeat", timeout=15)
+files = wait_until(
+    lambda: sorted(BACKUP_DIR.glob("telemetry-*.db.gz")) if BACKUP_DIR.is_dir() else None,
+    "automatic backup",
+    timeout=15,
+)
+assert oct(stat.S_IMODE(BACKUP_DIR.stat().st_mode)) == "0o700"
+assert oct(stat.S_IMODE(files[0].stat().st_mode)) == "0o600"
+
+streamed = subprocess.run([sys.executable, "-m", "polestar.backup", "--stdout"], capture_output=True, check=True)
+with tempfile.TemporaryDirectory() as td:
+    backup_db = Path(td) / "backup.db"
+    backup_db.write_bytes(gzip.decompress(streamed.stdout))
+    with sqlite3.connect(backup_db) as db:
+        assert db.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] >= 4
+print("OK: heartbeat and backups")
+
+# 4. Report generation and privacy
+gen = subprocess.run(
+    [sys.executable, "-m", "polestar.report", "--generate", "--period", "2026-W01"],
+    capture_output=True,
+    text=True,
+    check=True,
+)
+assert "stored 2026-W01" in gen.stdout
+with sqlite3.connect(DB_PATH) as db:
+    row = db.execute("SELECT markdown FROM reports WHERE week = '2026-W01'").fetchone()
+assert row and "Solid week on the road" in row[0]
+
+llm_reqs = [r for r in mock_requests() if r["method"] == "POST" and r["path"] == "/v1/chat/completions"]
+assert len(llm_reqs) == 1
+for forbidden in (VIN, "57.695", "11.94", "57.7089", "11.9746"):
+    assert forbidden not in llm_reqs[0]["body"], f"sensitive value {forbidden!r} leaked to LLM prompt"
+print("OK: report generation and privacy")
