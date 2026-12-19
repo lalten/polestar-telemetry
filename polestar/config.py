@@ -1,10 +1,13 @@
-"""Optional config.toml and matching environment variables (env > config.toml > defaults)."""
+"""Optional config.toml, environment variables, and UI overrides (UI > env > config.toml > defaults)."""
 
 import datetime as dt
 import json
 import math
 import os
+import sys
 import tomllib
+
+from . import settings
 
 DEFAULT_PATH = "config.toml"
 DEFAULT_DB_PATH = "data/telemetry.db"
@@ -125,7 +128,8 @@ def _env_emails(name, default):
     return _normalize_emails(default)
 
 
-def load(path=None):
+def load_base(path=None):
+    """Load configuration from env vars, config.toml, and built-in defaults (ignoring UI overrides)."""
     path = path or os.environ.get("CONFIG_PATH", DEFAULT_PATH)
     try:
         with open(path, "rb") as f:
@@ -203,6 +207,58 @@ def load(path=None):
         ),
         "locations": _env_locations("LOCATIONS", raw.get("location", [])),
     }
+
+
+def apply_overrides(cfg, overrides):
+    """Apply SQLite UI setting overrides onto a base config dict (UI > env > config.toml > default)."""
+    if not overrides:
+        return cfg
+    for key, val in overrides.items():
+        if key == "timezone":
+            if val:
+                cfg["timezone"] = val
+                cfg["report"]["timezone"] = val
+        elif key == "battery_kwh":
+            cfg["battery_kwh"] = float(val)
+        elif key == "polestar.vin":
+            cfg["polestar"]["vin"] = val
+            cfg["vin"] = val
+        elif key == "polestar.m2m_endpoint":
+            cfg["polestar"]["m2m_endpoint"] = val or DEFAULT_M2M_ENDPOINT
+        elif key.startswith("polestar."):
+            cfg["polestar"][key.removeprefix("polestar.")] = val
+        elif key == "poll.interval":
+            cfg["interval"] = val
+        elif key == "poll.interval_active":
+            cfg["interval_active"] = val
+        elif key.startswith("service."):
+            cfg["service"][key.removeprefix("service.")] = val
+        elif key.startswith("air."):
+            cfg["air"][key.removeprefix("air.")] = val
+        elif key == "co2.g_per_kwh":
+            cfg["co2_g_per_kwh"] = float(val) if val is not None else None
+        elif key.startswith("alerts."):
+            cfg["alerts"][key.removeprefix("alerts.")] = val
+        elif key.startswith("backup."):
+            cfg["backup"][key.removeprefix("backup.")] = val
+        elif key.startswith("report."):
+            cfg["report"][key.removeprefix("report.")] = val
+        elif key == "pricing.default_price_per_kwh":
+            cfg["default_price"] = float(val) if val is not None else None
+        elif key == "locations":
+            cfg["locations"] = [{"radius_m": DEFAULT_RADIUS_M, **loc} for loc in val]
+    cfg["vin"] = cfg["polestar"]["vin"]
+    cfg["report"]["timezone"] = cfg["timezone"]
+    return cfg
+
+
+def load(path=None, db_path=None):
+    """Load effective configuration (UI overrides in SQLite > env > config.toml > defaults)."""
+    cfg = load_base(path=path)
+    collect_mod = sys.modules.get("polestar.collect")
+    effective_db = db_path if db_path is not None else (getattr(collect_mod, "DB_PATH", None) or cfg["db_path"])
+    overrides = settings.load_overrides_from_path(effective_db)
+    return apply_overrides(cfg, overrides)
 
 
 def resolve_vin(db, vin=None):
