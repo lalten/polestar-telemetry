@@ -1,4 +1,5 @@
 """Minimal Polestar Data Portal M2M client: cached token + telemetry GETs."""
+
 import math
 import time
 from datetime import timezone
@@ -10,18 +11,35 @@ from dotenv import load_dotenv
 from . import config
 
 TELEMETRY = (
-    "battery", "odometer", "location", "availability",
-    "exterior", "health", "parkingClimatization", "preCleaning",
+    "battery",
+    "odometer",
+    "location",
+    "availability",
+    "exterior",
+    "health",
+    "parkingClimatization",
+    "preCleaning",
 )
-CHARGING = ("targetSoc", "ampLimit", "chargeLocations", "globalChargeTimer", "parkingClimateTimer", "isAtChargeLocation")
+CHARGING = (
+    "targetSoc",
+    "ampLimit",
+    "chargeLocations",
+    "globalChargeTimer",
+    "parkingClimateTimer",
+    "isAtChargeLocation",
+)
 DOMAINS = TELEMETRY + CHARGING
 SCOPES = " ".join([f"pdp-telemetry/{d}" for d in TELEMETRY] + [f"pdp-charging/{d}" for d in CHARGING])
 # Scope names are camelCase, URL paths are kebab-case (charging ones live under /charging/)
 PATHS = {
-    "parkingClimatization": "telemetry/parking-climatization", "preCleaning": "telemetry/pre-cleaning",
-    "targetSoc": "charging/target-soc", "ampLimit": "charging/amp-limit",
-    "chargeLocations": "charging/charge-locations", "globalChargeTimer": "charging/global-charge-timer",
-    "parkingClimateTimer": "charging/parking-climate-timer", "isAtChargeLocation": "charging/is-at-charge-location",
+    "parkingClimatization": "telemetry/parking-climatization",
+    "preCleaning": "telemetry/pre-cleaning",
+    "targetSoc": "charging/target-soc",
+    "ampLimit": "charging/amp-limit",
+    "chargeLocations": "charging/charge-locations",
+    "globalChargeTimer": "charging/global-charge-timer",
+    "parkingClimateTimer": "charging/parking-climate-timer",
+    "isAtChargeLocation": "charging/is-at-charge-location",
 }
 VEHICLES_TTL = 86400  # 24 hours
 
@@ -90,7 +108,7 @@ class PolestarClient:
                 headers={"Authorization": f"Bearer {self._auth()}", "x-client-id": self.account_id},
             )
             if r.status_code == 401 and attempt < retries - 1:
-                self._token = None                      # expired or revoked early: fetch a new token and retry
+                self._token = None  # expired or revoked early: fetch a new token and retry
                 continue
             if r.status_code in (502, 503, 504) and attempt < retries - 1:
                 wait = parse_retry_after(r.headers.get("Retry-After"))

@@ -7,6 +7,7 @@ Typical flows:
   local:     python -m polestar.report --generate [--period ID]   (reads API key from .env / environment / config.toml)
   scheduled: polestar.collect runs maybe_run_scheduled() at 00:00 at the start of the configured cadence (default weekly)
   manual:    admin-gated Report tab in the dashboard, or python -m polestar.report --generate --period ID."""
+
 import argparse
 import datetime as dt
 import json
@@ -88,13 +89,19 @@ PROVIDERS = {
 
 def build_prompt(period_stats):
     kind = period_stats.get("kind", "week")
-    return PROMPT % {"adj": ADJ[kind], "unit": kind, "trend": TREND if "by_month" in period_stats else "",
-                     "json": json.dumps(period_stats, indent=2)}
+    return PROMPT % {
+        "adj": ADJ[kind],
+        "unit": kind,
+        "trend": TREND if "by_month" in period_stats else "",
+        "json": json.dumps(period_stats, indent=2),
+    }
 
 
 def has_data(period_stats):
     """The data gate: a period with no trips and no charge sessions gets no report."""
-    return bool((period_stats.get("driving") or {}).get("trips") or (period_stats.get("charging") or {}).get("sessions"))
+    return bool(
+        (period_stats.get("driving") or {}).get("trips") or (period_stats.get("charging") or {}).get("sessions")
+    )
 
 
 def exists(db, week):
@@ -104,18 +111,25 @@ def exists(db, week):
 def store(db, week, markdown, week_stats, model):
     db.execute(
         "INSERT OR REPLACE INTO reports (week, created_at, model, markdown, stats) VALUES (?,?,?,?,?)",
-        (week, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), model, markdown.strip(),
-         json.dumps(week_stats)),
+        (
+            week,
+            dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+            model,
+            markdown.strip(),
+            json.dumps(week_stats),
+        ),
     )
-    db.execute("DELETE FROM report_failures WHERE week = ?", (week,))     # a stored report ends the failure
+    db.execute("DELETE FROM report_failures WHERE week = ?", (week,))  # a stored report ends the failure
     db.commit()
 
 
 def record_failure(db, week, error):
     """Remember that the report for `week` could not be written (shown on the Report tab)."""
     stats.kind_of(week)
-    db.execute("INSERT OR REPLACE INTO report_failures (week, failed_at, error) VALUES (?,?,?)",
-               (week, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), error.strip()[:300]))
+    db.execute(
+        "INSERT OR REPLACE INTO report_failures (week, failed_at, error) VALUES (?,?,?)",
+        (week, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), error.strip()[:300]),
+    )
     db.commit()
 
 
@@ -129,8 +143,10 @@ def _of_kind(pid, kind):
 
 def latest_failure(db, kind=None):
     """The newest failure (of `kind`, or any) whose period still has no report, as {week, failed_at, error}."""
-    rows = db.execute("SELECT week, failed_at, error FROM report_failures "
-                      "WHERE week NOT IN (SELECT week FROM reports) ORDER BY failed_at DESC").fetchall()
+    rows = db.execute(
+        "SELECT week, failed_at, error FROM report_failures "
+        "WHERE week NOT IN (SELECT week FROM reports) ORDER BY failed_at DESC"
+    ).fetchall()
     row = next((r for r in rows if _of_kind(r[0], kind)), None)
     return dict(zip(("week", "failed_at", "error"), row)) if row else None
 
@@ -173,8 +189,7 @@ def due(db, now):
 
 
 def get(db, week):
-    row = db.execute("SELECT week, created_at, model, markdown, stats FROM reports WHERE week = ?",
-                     (week,)).fetchone()
+    row = db.execute("SELECT week, created_at, model, markdown, stats FROM reports WHERE week = ?", (week,)).fetchone()
     return dict(zip(("week", "created_at", "model", "markdown", "stats"), row)) if row else None
 
 
@@ -204,8 +219,7 @@ def resolve_provider(provider=None, model=None, base_url=None, cfg=None):
     if not api_key:
         spec = PROVIDERS[provider]
         raise RuntimeError(
-            f"{spec['env']} is not set for report provider {provider!r} "
-            f"(or set [report] {spec['key']} in config.toml)"
+            f"{spec['env']} is not set for report provider {provider!r} (or set [report] {spec['key']} in config.toml)"
         )
     model = (model or rcfg.get("model") or PROVIDERS[provider]["default_model"]).strip()
     base_url = (base_url or rcfg.get("base_url") or "").strip() or None
@@ -252,24 +266,19 @@ def _build_request(spec, model, api_key, prompt, base_url):
 def _extract_text(fmt, data):
     if fmt == "anthropic":
         return "".join(
-            b.get("text", "") for b in (data.get("content") or [])
-            if isinstance(b, dict) and b.get("type") == "text"
+            b.get("text", "") for b in (data.get("content") or []) if isinstance(b, dict) and b.get("type") == "text"
         )
     if fmt == "openai":
         choices = data.get("choices") or []
         content = (choices[0].get("message") or {}).get("content") if choices else ""
         if isinstance(content, list):
             return "".join(
-                p.get("text", "") for p in content
-                if isinstance(p, dict) and (p.get("type") == "text" or "text" in p)
+                p.get("text", "") for p in content if isinstance(p, dict) and (p.get("type") == "text" or "text" in p)
             )
         return content if isinstance(content, str) else ""
     candidates = data.get("candidates") or []
     parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
-    return "".join(
-        p.get("text", "") for p in parts
-        if isinstance(p, dict) and not p.get("thought")
-    )
+    return "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought"))
 
 
 def _error_detail(response):
@@ -381,9 +390,7 @@ def next_schedule_on_or_after(cadence, day):
 
 def effective_schedule(db):
     """Return {'enabled': bool, 'cadence': str, 'last_run_date': str | None}."""
-    row = db.execute(
-        "SELECT enabled, cadence, last_run_date FROM report_schedule WHERE id = 1"
-    ).fetchone()
+    row = db.execute("SELECT enabled, cadence, last_run_date FROM report_schedule WHERE id = 1").fetchone()
     enabled_val, cadence_val, last_run = row if row else (None, None, None)
     enabled = True if enabled_val is None else bool(enabled_val)
     cadence = cadence_val if cadence_val in SCHEDULE_CADENCES else DEFAULT_SCHEDULE_CADENCE
@@ -461,9 +468,12 @@ def run_period(db, pid, model=None, force=False, provider=None, base_url=None, h
         return {"period": pid, "status": "skipped", "error": None, "preserved": True}
     period_stats = stats.summary(db, pid)
     if not has_data(period_stats):
-        return {"period": pid, "status": "no_data",
-                "error": f"No trips or charge sessions in {stats.label(pid)}.",
-                "preserved": had_existing}
+        return {
+            "period": pid,
+            "status": "no_data",
+            "error": f"No trips or charge sessions in {stats.label(pid)}.",
+            "preserved": had_existing,
+        }
     try:
         prov, mod, api_key, url = resolve_provider(provider, model, base_url)
         markdown = call_llm(build_prompt(period_stats), prov, mod, api_key, base_url=url, http=http)
@@ -496,11 +506,17 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--check", action="store_true", help="verify report provider and API key configuration")
-    g.add_argument("--due", action="store_true", help="print the ids of the last full week, month, quarter and year "
-                                                      "that have no report yet, one per line")
+    g.add_argument(
+        "--due",
+        action="store_true",
+        help="print the ids of the last full week, month, quarter and year that have no report yet, one per line",
+    )
     g.add_argument("--generate", action="store_true", help="generate via the configured provider API")
     ap.add_argument("--period", "--week", dest="period", help="with --generate: period id (default: last full week)")
-    ap.add_argument("--provider", help="provider name (anthropic, openai, gemini, mistral, xai; default: [report] provider or auto-detect)")
+    ap.add_argument(
+        "--provider",
+        help="provider name (anthropic, openai, gemini, mistral, xai; default: [report] provider or auto-detect)",
+    )
     ap.add_argument("--model", help="model id (default: [report] model in config.toml or provider default)")
     ap.add_argument("--force", action="store_true", help="with --generate: replace an existing report")
     args = ap.parse_args()

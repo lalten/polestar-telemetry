@@ -17,12 +17,17 @@ def db(tmp_path):
 
 
 def count(db, domain=None):
-    q, a = ("SELECT COUNT(*) FROM snapshots WHERE domain = ?", (domain,)) if domain else ("SELECT COUNT(*) FROM snapshots", ())
+    q, a = (
+        ("SELECT COUNT(*) FROM snapshots WHERE domain = ?", (domain,))
+        if domain
+        else ("SELECT COUNT(*) FROM snapshots", ())
+    )
     return db.execute(q, a).fetchone()[0]
 
 
 class FakeClient:
     """Scripted telemetry: `behaviour[domain]` is a payload dict or an exception to raise."""
+
     def __init__(self, behaviour, vins=(VIN,)):
         self.behaviour, self.vins, self.polled = behaviour, list(vins), []
         self.vehicles_calls = 0
@@ -55,10 +60,10 @@ def test_store_dedupes_on_meta_event_id(db):
 
 
 def test_store_without_event_id_dedupes_on_content_not_on_time(db, monkeypatch):
-    p = {"batteryChargeLevelPercentage": 50}              # no id, no timestamp
+    p = {"batteryChargeLevelPercentage": 50}  # no id, no timestamp
     monkeypatch.setattr(collect.time, "time", lambda: 1.0)
     assert store(db, VIN, "battery", p) is True
-    monkeypatch.setattr(collect.time, "time", lambda: 2.0)   # a later poll of the same payload
+    monkeypatch.setattr(collect.time, "time", lambda: 2.0)  # a later poll of the same payload
     assert store(db, VIN, "battery", dict(p)) is False
     assert store(db, VIN, "battery", {"batteryChargeLevelPercentage": 51}) is True
 
@@ -66,8 +71,8 @@ def test_store_without_event_id_dedupes_on_content_not_on_time(db, monkeypatch):
 def test_collect_once_stores_every_domain_and_commits(db, tmp_path):
     new = collect.collect_once(FakeClient({}), db)
     assert new == {d: 1 for d in DOMAINS}
-    assert count(connect(str(tmp_path / "t.db"))) == len(DOMAINS)    # visible from another connection: committed
-    assert collect.collect_once(FakeClient({}), db) == {d: 0 for d in DOMAINS}   # same events: nothing new
+    assert count(connect(str(tmp_path / "t.db"))) == len(DOMAINS)  # visible from another connection: committed
+    assert collect.collect_once(FakeClient({}), db) == {d: 0 for d in DOMAINS}  # same events: nothing new
 
 
 def test_404_is_skipped_silently_and_other_errors_are_logged(db, capsys):
@@ -112,16 +117,18 @@ def test_is_active_when_driving_or_dc_charging(db):
 
 def test_a_poll_that_fetches_data_records_the_time_even_when_nothing_is_new(db, monkeypatch):
     from polestar import freshness
-    assert freshness.age_seconds(db) is None                       # before the first poll
+
+    assert freshness.age_seconds(db) is None  # before the first poll
     monkeypatch.setattr(collect.time, "time", lambda: 5000.0)
     collect.collect_once(FakeClient({}), db)
     assert freshness.age_seconds(db, now=5600) == 600
-    collect.collect_once(FakeClient({}), db)                       # same events again: nothing new, still a live poll
+    collect.collect_once(FakeClient({}), db)  # same events again: nothing new, still a live poll
     assert db.execute("SELECT COUNT(*) FROM poll_status").fetchone()[0] == 1
 
 
 def test_a_poll_where_everything_fails_does_not_count_as_fresh(db):
     from polestar import freshness
+
     collect.collect_once(FakeClient({d: status_error(500) for d in DOMAINS}), db)
     assert freshness.age_seconds(db) is None
     collect.collect_once(FakeClient({d: status_error(404) for d in DOMAINS}), db)
@@ -151,8 +158,15 @@ def test_is_active_isolates_vins(db, tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "none.toml"))
     monkeypatch.delenv("POLESTAR_VIN", raising=False)
     vin2 = "TESTVIN9876543210"
-    store(db, VIN, "battery", {"timestamp": {"seconds": 10}, "metaEventId": "b1", "chargingStatusV2": "CHARGING_STATUS_V2_IDLE"})
-    store(db, vin2, "availability", {"timestamp": {"seconds": 20}, "metaEventId": "a2", "usageMode": "USAGE_MODE_DRIVING"})
+    store(
+        db,
+        VIN,
+        "battery",
+        {"timestamp": {"seconds": 10}, "metaEventId": "b1", "chargingStatusV2": "CHARGING_STATUS_V2_IDLE"},
+    )
+    store(
+        db, vin2, "availability", {"timestamp": {"seconds": 20}, "metaEventId": "a2", "usageMode": "USAGE_MODE_DRIVING"}
+    )
     db.commit()
     assert not collect.is_active(db)
     assert collect.is_active(db, vin=vin2)
@@ -162,7 +176,9 @@ def test_is_active_isolates_vins(db, tmp_path, monkeypatch):
 
 def test_format_error_oauth2_json():
     req = httpx.Request("POST", "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token")
-    res = httpx.Response(401, json={"error": "invalid_client", "error_description": "Invalid client credentials"}, request=req)
+    res = httpx.Response(
+        401, json={"error": "invalid_client", "error_description": "Invalid client credentials"}, request=req
+    )
     exc = httpx.HTTPStatusError("401", request=req, response=res)
     assert collect._format_error(exc) == (
         "HTTP 401 POST /eu-north-1/data-portal/m2m/token (invalid_client: Invalid client credentials)"
@@ -171,7 +187,9 @@ def test_format_error_oauth2_json():
 
 def test_format_error_m2m_json():
     req = httpx.Request("GET", "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/v1/vehicles")
-    res = httpx.Response(403, json={"error": {"code": "AUTHZ_NO_BINDING", "message": "No VIN authorization binding"}}, request=req)
+    res = httpx.Response(
+        403, json={"error": {"code": "AUTHZ_NO_BINDING", "message": "No VIN authorization binding"}}, request=req
+    )
     exc = httpx.HTTPStatusError("403", request=req, response=res)
     assert collect._format_error(exc) == (
         "HTTP 403 GET /eu-north-1/data-portal/m2m/v1/vehicles (AUTHZ_NO_BINDING: No VIN authorization binding)"
@@ -179,7 +197,9 @@ def test_format_error_m2m_json():
 
 
 def test_format_error_redacts_vin_and_omits_non_json_body():
-    req = httpx.Request("GET", f"https://pc-api.polestar.com/eu-north-1/data-portal/m2m/v1/vehicles/{VIN}/telemetry/battery")
+    req = httpx.Request(
+        "GET", f"https://pc-api.polestar.com/eu-north-1/data-portal/m2m/v1/vehicles/{VIN}/telemetry/battery"
+    )
     res = httpx.Response(502, text="<html><body>Bad Gateway</body></html>", request=req)
     exc = httpx.HTTPStatusError("502", request=req, response=res)
     formatted = collect._format_error(exc)
@@ -195,8 +215,12 @@ def test_format_error_non_status_httpx_and_value_error():
 
 
 def test_collect_once_logs_domain_error_detail_and_redacts_vin(db, capsys):
-    req = httpx.Request("GET", f"https://pc-api.polestar.com/eu-north-1/data-portal/m2m/v1/vehicles/{VIN}/telemetry/health")
-    res = httpx.Response(403, json={"error": {"code": "AUTHZ_VIN_UNAUTHORIZED", "message": f"VIN {VIN} rejected"}}, request=req)
+    req = httpx.Request(
+        "GET", f"https://pc-api.polestar.com/eu-north-1/data-portal/m2m/v1/vehicles/{VIN}/telemetry/health"
+    )
+    res = httpx.Response(
+        403, json={"error": {"code": "AUTHZ_VIN_UNAUTHORIZED", "message": f"VIN {VIN} rejected"}}, request=req
+    )
     exc = httpx.HTTPStatusError("403", request=req, response=res)
     collect.collect_once(FakeClient({"health": exc}), db)
     out = capsys.readouterr().out
@@ -208,7 +232,9 @@ def test_main_logs_detailed_http_status_error(db, tmp_path, monkeypatch, capsys)
     import sys
 
     req = httpx.Request("POST", "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token")
-    res = httpx.Response(401, json={"error": "invalid_client", "error_description": "Invalid client credentials"}, request=req)
+    res = httpx.Response(
+        401, json={"error": "invalid_client", "error_description": "Invalid client credentials"}, request=req
+    )
     exc = httpx.HTTPStatusError("401", request=req, response=res)
 
     class FailingClient:
@@ -236,6 +262,7 @@ def test_429_stops_poll_cycle_immediately_and_commits_earlier_domains(db, tmp_pa
 
 def test_429_on_first_domain_does_not_mark_fresh(db):
     from polestar import freshness
+
     client = FakeClient({"battery": status_error(429)})
     with pytest.raises(httpx.HTTPStatusError):
         collect.collect_once(client, db)
@@ -257,6 +284,7 @@ def test_backoff_seconds():
 
 def test_run_respects_retry_after_and_backs_off_across_cycles(db, tmp_path, monkeypatch):
     from polestar import client as client_mod
+
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
     monkeypatch.delenv("POLESTAR_VIN", raising=False)
     monkeypatch.delenv("BACKUP_DIR", raising=False)
@@ -266,13 +294,15 @@ def test_run_respects_retry_after_and_backs_off_across_cycles(db, tmp_path, monk
     http_date = format_datetime(datetime.fromtimestamp(now + 950, tz=timezone.utc), usegmt=True)
     monkeypatch.setattr(client_mod.time, "time", lambda: now)
 
-    steps = iter([
-        FakeClient({"battery": status_error(429, {"Retry-After": "900"})}),
-        FakeClient({"battery": status_error(429)}),
-        FakeClient({"battery": status_error(429, {"Retry-After": "10"})}),
-        FakeClient({}),
-        FakeClient({"battery": status_error(429, {"Retry-After": http_date})}),
-    ])
+    steps = iter(
+        [
+            FakeClient({"battery": status_error(429, {"Retry-After": "900"})}),
+            FakeClient({"battery": status_error(429)}),
+            FakeClient({"battery": status_error(429, {"Retry-After": "10"})}),
+            FakeClient({}),
+            FakeClient({"battery": status_error(429, {"Retry-After": http_date})}),
+        ]
+    )
 
     class SteppingClient:
         def vehicles(self):
@@ -299,6 +329,7 @@ def test_run_respects_retry_after_and_backs_off_across_cycles(db, tmp_path, monk
 
 def test_run_checks_scheduled_reports_and_survives_errors(db, tmp_path, monkeypatch):
     from polestar import report
+
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
     monkeypatch.delenv("POLESTAR_VIN", raising=False)
     monkeypatch.delenv("BACKUP_DIR", raising=False)

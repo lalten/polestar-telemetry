@@ -1,6 +1,7 @@
 """Aggregated figures for the period reports (week, month, quarter, year). Contains no VIN and no coordinates.
 
 Period ids: week 2026-W47, month 2026-11, quarter 2026-Q4, year 2026."""
+
 import argparse
 import datetime as dt
 import json
@@ -119,10 +120,13 @@ def _num(x, digits=1):
 def _driving(trips):
     km = trips["km"].sum() if len(trips) else 0.0
     return {
-        "trips": int(len(trips)), "km": _num(km),
+        "trips": int(len(trips)),
+        "km": _num(km),
         "kwh_per_100km_estimated": _num(derive.avg_consumption(trips)),
         "longest_trip_km": _num(trips["km"].max()) if len(trips) else None,
-        "avg_speed_kmh": _num(km / (trips["minutes"].sum() / 60)) if len(trips) and trips["minutes"].sum() > 0 else None,
+        "avg_speed_kmh": _num(km / (trips["minutes"].sum() / 60))
+        if len(trips) and trips["minutes"].sum() > 0
+        else None,
     }
 
 
@@ -131,15 +135,23 @@ def _charging(sessions):
         return {"sessions": 0, "kwh": 0.0, "cost_eur": None, "peak_kw": None, "by_location": [], "partial_sessions": 0}
     by_loc = []
     for name, g in sessions.assign(location=sessions["location"].fillna("unpriced place")).groupby("location"):
-        by_loc.append({"name": name, "sessions": int(len(g)), "kwh": _num(g["kwh_from_power"].sum()),
-                       "cost_eur": _num(g["cost"].sum(min_count=1), 2)})
+        by_loc.append(
+            {
+                "name": name,
+                "sessions": int(len(g)),
+                "kwh": _num(g["kwh_from_power"].sum()),
+                "cost_eur": _num(g["cost"].sum(min_count=1), 2),
+            }
+        )
     return {
-        "sessions": int(len(sessions)), "kwh": _num(sessions["kwh_from_power"].sum()),
-        "cost_eur": _num(sessions["cost"].sum(min_count=1), 2), "peak_kw": _num(sessions["peak_kw"].max()),
+        "sessions": int(len(sessions)),
+        "kwh": _num(sessions["kwh_from_power"].sum()),
+        "cost_eur": _num(sessions["cost"].sum(min_count=1), 2),
+        "peak_kw": _num(sessions["peak_kw"].max()),
         "by_location": by_loc,
         "types": sessions["type"].dropna().value_counts().to_dict(),
         "partial_sessions": int(sessions["partial"].sum()),
-        "potential_saving_eur": _num(sessions["saving"].sum(min_count=1), 2),   # peak energy at the cheapest rate
+        "potential_saving_eur": _num(sessions["saving"].sum(min_count=1), 2),  # peak energy at the cheapest rate
     }
 
 
@@ -156,8 +168,14 @@ def summary(db, pid):
     location, availability = derive.load(db, "location"), derive.load(db, "availability")
     health, pre = derive.load(db, "health"), derive.load(db, "preCleaning")
     trips = derive.trips(odometer, battery, availability=availability, battery_kwh=cfg["battery_kwh"])
-    sessions = derive.price_sessions(derive.charge_sessions(battery, battery_kwh=cfg["battery_kwh"]), location, cfg, battery, manual=costs.load(db),
-                                     locations=costs.load_locations(db))
+    sessions = derive.price_sessions(
+        derive.charge_sessions(battery, battery_kwh=cfg["battery_kwh"]),
+        location,
+        cfg,
+        battery,
+        manual=costs.load(db),
+        locations=costs.load_locations(db),
+    )
 
     def window(a, b):
         return _in(trips, "start", a, b, tz), _in(sessions, "start", a, b, tz)
@@ -165,7 +183,11 @@ def summary(db, pid):
     t, s = window(start, end)
     pt, ps = window(prev_start, start)
     batt_w = _in(battery, "time", start, end, tz)
-    soc = pd.to_numeric(batt_w.get("batteryChargeLevelPercentage"), errors="coerce") if not batt_w.empty else pd.Series(dtype=float)
+    soc = (
+        pd.to_numeric(batt_w.get("batteryChargeLevelPercentage"), errors="coerce")
+        if not batt_w.empty
+        else pd.Series(dtype=float)
+    )
     drain = derive.idle_drain(batt_w, trips, tz=tz)
     cap = insights.capacity_trend(s)
     rr = insights.real_range(t)
@@ -201,26 +223,40 @@ def summary(db, pid):
         "driving": _driving(t),
         "previous_period_driving": _driving(pt),
         "charging": ch,
-        "previous_period_charging": {"sessions": int(len(ps)), "kwh": _num(ps["kwh_from_power"].sum()) if len(ps) else 0.0,
-                                   "cost_eur": _num(ps["cost"].sum(min_count=1), 2) if len(ps) else None},
+        "previous_period_charging": {
+            "sessions": int(len(ps)),
+            "kwh": _num(ps["kwh_from_power"].sum()) if len(ps) else 0.0,
+            "cost_eur": _num(ps["cost"].sum(min_count=1), 2) if len(ps) else None,
+        },
         "battery": {
-            "soc_min_pct": _num(soc.min(), 0) if len(soc) else None, "soc_max_pct": _num(soc.max(), 0) if len(soc) else None,
+            "soc_min_pct": _num(soc.min(), 0) if len(soc) else None,
+            "soc_max_pct": _num(soc.max(), 0) if len(soc) else None,
             "parked_drain_pct": _num(drain["soc_lost_pct"].sum()) if len(drain) else None,
             "energy_per_full_charge_kwh": _num(cap["capacity_kwh"].median(), 0) if len(cap) else None,
             "real_world_range_km": _num(rr["range_100_km"], 0) if rr else None,
         },
         "service": service,
-        "air": {"readings": int(len(air_w)), "aqi_avg": _num(air_w["aqi"].mean()) if len(air_w) else None,
-                "aqi_max": _num(air_w["aqi"].max(), 0) if len(air_w) else None,
-                "pm25_avg": _num(air_w["pm25"].mean()) if len(air_w) else None,
-                "pm25_max": _num(air_w["pm25"].max(), 0) if len(air_w) else None},
+        "air": {
+            "readings": int(len(air_w)),
+            "aqi_avg": _num(air_w["aqi"].mean()) if len(air_w) else None,
+            "aqi_max": _num(air_w["aqi"].max(), 0) if len(air_w) else None,
+            "pm25_avg": _num(air_w["pm25"].mean()) if len(air_w) else None,
+            "pm25_max": _num(air_w["pm25"].max(), 0) if len(air_w) else None,
+        },
         "data_quality": {"battery_events": int(len(batt_w)), "notes": notes},
     }
     if kind in ("quarter", "year"):
         m = insights.monthly(s, t, tz=tz)
-        out["by_month"] = [{"month": r["month"], "km": _num(r["km"]), "kwh": _num(r["kwh"]),
-                            "cost_eur": _num(r["cost"], 2), "sessions": int(r["sessions"]) if pd.notna(r["sessions"]) else 0}
-                           for _, r in m.iterrows()]
+        out["by_month"] = [
+            {
+                "month": r["month"],
+                "km": _num(r["km"]),
+                "kwh": _num(r["kwh"]),
+                "cost_eur": _num(r["cost"], 2),
+                "sessions": int(r["sessions"]) if pd.notna(r["sessions"]) else 0,
+            }
+            for _, r in m.iterrows()
+        ]
     return out
 
 

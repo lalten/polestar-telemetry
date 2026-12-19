@@ -4,6 +4,7 @@
 `python -m polestar.freshness --check` exits 0 when healthy (or before the first poll), else 1.
 This is the time of the last poll that fetched anything, not the newest event: a parked car can send no
 new events for hours while the collector is healthy."""
+
 import argparse
 import sys
 import time
@@ -64,9 +65,12 @@ def check_and_notify(db, cfg, was_stale=False, heartbeat_url=None, notify_url=No
     if age > limit_h * 3600:
         ping_heartbeat(hb, "/fail", http=http)
         if not was_stale:
-            notify("Polestar data is stale",
-                   f"no data from the Polestar API for {age // 3600} h (limit {limit_h} h)",
-                   url=n_url, http=http)
+            notify(
+                "Polestar data is stale",
+                f"no data from the Polestar API for {age // 3600} h (limit {limit_h} h)",
+                url=n_url,
+                http=http,
+            )
         return True
 
     ping_heartbeat(hb, "", http=http)

@@ -24,8 +24,10 @@ def make(tmp_path, monkeypatch):
         def handler(request):
             calls.append(request)
             if request.url.path.endswith("/token"):
-                return httpx.Response(200, json={"accessToken": f"tok{sum(c.url.path.endswith('/token') for c in calls)}",
-                                                 "expiresIn": 3600})
+                return httpx.Response(
+                    200,
+                    json={"accessToken": f"tok{sum(c.url.path.endswith('/token') for c in calls)}", "expiresIn": 3600},
+                )
             return script(request)
 
         http = httpx.Client(transport=httpx.MockTransport(handler))
@@ -64,7 +66,10 @@ def test_domain_paths_use_kebab_case_and_charging_prefix(make):
     c.telemetry("V", "targetSoc")
     c.telemetry("V", "battery")
     assert [r.url.path for r in gets(calls)] == [
-        "/v1/vehicles/V/telemetry/parking-climatization", "/v1/vehicles/V/charging/target-soc", "/v1/vehicles/V/telemetry/battery"]
+        "/v1/vehicles/V/telemetry/parking-climatization",
+        "/v1/vehicles/V/charging/target-soc",
+        "/v1/vehicles/V/telemetry/battery",
+    ]
 
 
 def test_503_is_retried_with_backoff(make):
@@ -145,7 +150,9 @@ def test_polestar_vin_skips_vehicles_endpoint(make, tmp_path, monkeypatch):
 
 
 def test_401_fetches_a_new_token_and_retries(make):
-    c, calls, _ = make(lambda r: httpx.Response(401 if r.headers["authorization"] == "Bearer tok1" else 200, json={"ok": 1}))
+    c, calls, _ = make(
+        lambda r: httpx.Response(401 if r.headers["authorization"] == "Bearer tok1" else 200, json={"ok": 1})
+    )
     assert c.vehicles() == {"ok": 1}
     assert [r.headers["authorization"] for r in gets(calls)] == ["Bearer tok1", "Bearer tok2"]
 
@@ -196,7 +203,10 @@ m2m_endpoint = "https://toml.example/m2m/token"
     http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})))
     c = PolestarClient(http=http)
     assert (c.base, c.client_id, c.secret, c.account_id) == (
-        "https://toml.example/m2m", "toml-app", "toml-secret", "toml-acct"
+        "https://toml.example/m2m",
+        "toml-app",
+        "toml-secret",
+        "toml-acct",
     )
 
     monkeypatch.setenv("POLESTAR_APP_ID", "env-app")
@@ -204,5 +214,8 @@ m2m_endpoint = "https://toml.example/m2m/token"
     monkeypatch.setenv("POLESTAR_M2M_ENDPOINT", "https://env.example/m2m")
     c2 = PolestarClient(http=http)
     assert (c2.base, c2.client_id, c2.secret, c2.account_id) == (
-        "https://env.example/m2m", "env-app", "toml-secret", "env-acct"
+        "https://env.example/m2m",
+        "env-app",
+        "toml-secret",
+        "env-acct",
     )

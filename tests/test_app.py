@@ -1,4 +1,5 @@
 """Headless smoke test of the dashboard on a synthetic database (made-up places, no real data)."""
+
 import time
 from pathlib import Path
 
@@ -7,8 +8,8 @@ import streamlit as st
 import streamlit.testing.v1.local_script_runner as lsr
 from streamlit.testing.v1 import AppTest
 
-from tests import synthetic_db
 from polestar import auth, collect, costs, derive, path, report
+from tests import synthetic_db
 
 
 @pytest.fixture(scope="module")
@@ -29,8 +30,14 @@ def app(demo_db, monkeypatch):
     monkeypatch.setattr(auth, "configured", lambda: True)
     monkeypatch.setattr(report, "load_dotenv", lambda: None)
     for var in (
-        "REPORT_ANTHROPIC_API_KEY", "REPORT_OPENAI_API_KEY", "REPORT_GEMINI_API_KEY",
-        "REPORT_MISTRAL_API_KEY", "REPORT_XAI_API_KEY", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL",
+        "REPORT_ANTHROPIC_API_KEY",
+        "REPORT_OPENAI_API_KEY",
+        "REPORT_GEMINI_API_KEY",
+        "REPORT_MISTRAL_API_KEY",
+        "REPORT_XAI_API_KEY",
+        "REPORT_PROVIDER",
+        "REPORT_MODEL",
+        "REPORT_BASE_URL",
     ):
         monkeypatch.delenv(var, raising=False)
     at = AppTest.from_file(str(Path(__file__).parent.parent / "app.py"), default_timeout=120)
@@ -41,16 +48,38 @@ def app(demo_db, monkeypatch):
 def test_dashboard_renders_without_exceptions(app):
     at = app.run()
     assert not at.exception
-    assert [t.label for t in at.tabs][:9] == ["Now", "Report", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data"]
+    assert [t.label for t in at.tabs][:9] == [
+        "Now",
+        "Report",
+        "Trips",
+        "Charging",
+        "Battery",
+        "Insights",
+        "Path",
+        "Air",
+        "Data",
+    ]
 
 
 def test_report_tab_is_hidden_when_the_integration_is_disabled(app, tmp_path, monkeypatch):
     cfg = tmp_path / "off.toml"
-    cfg.write_text((Path(__file__).parent / "synthetic_config.toml").read_text().replace("enabled = true", "enabled = false"))
+    cfg.write_text(
+        (Path(__file__).parent / "synthetic_config.toml").read_text().replace("enabled = true", "enabled = false")
+    )
     monkeypatch.setenv("CONFIG_PATH", str(cfg))
     at = app.run()
     assert not at.exception
-    assert [t.label for t in at.tabs] == ["Now", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data", "Users"]
+    assert [t.label for t in at.tabs] == [
+        "Now",
+        "Trips",
+        "Charging",
+        "Battery",
+        "Insights",
+        "Path",
+        "Air",
+        "Data",
+        "Users",
+    ]
 
 
 def test_battery_capacity_is_per_session_not_a_module_global(app):
@@ -108,9 +137,12 @@ def test_report_tab_warns_about_a_failed_report_of_the_period_kind(app, demo_db)
     with collect.connect(demo_db) as db:
         report.record_failure(db, "2026-02", "failed while generating the report (exit 1)")
     try:
-        at = app.run()                                         # default period 30 days: monthly reports
+        at = app.run()  # default period 30 days: monthly reports
         assert not at.exception
-        assert any("monthly report for February 2026" in w.value and "failed while generating the report" in w.value for w in at.warning)
+        assert any(
+            "monthly report for February 2026" in w.value and "failed while generating the report" in w.value
+            for w in at.warning
+        )
         at.segmented_control(key="period").set_value(7).run()  # a monthly failure is not shown with the weekly reports
         assert not any("February 2026" in w.value for w in at.warning)
     finally:
@@ -125,17 +157,23 @@ def test_report_tab_follows_the_period(app, demo_db):
         report.store(db, "2026-Q3", "## A test quarter", {}, "sonnet")
     try:
         at = app.run()
-        assert any("No monthly report yet" in i.value for i in at.info)            # 30 days: none stored
+        assert any("No monthly report yet" in i.value for i in at.info)  # 30 days: none stored
         at.segmented_control(key="period").set_value(7).run()
         assert any("A test week" in m.value for m in at.markdown)
         at.segmented_control(key="period").set_value(90).run()
-        assert any("A test quarter" in m.value for m in at.markdown) and not any("A test week" in m.value for m in at.markdown)
-        at.segmented_control(key="period").set_value(0).run()                     # All: the latest of each kind
-        assert any("A test week" in m.value for m in at.markdown) and any("A test quarter" in m.value for m in at.markdown)
+        assert any("A test quarter" in m.value for m in at.markdown) and not any(
+            "A test week" in m.value for m in at.markdown
+        )
+        at.segmented_control(key="period").set_value(0).run()  # All: the latest of each kind
+        assert any("A test week" in m.value for m in at.markdown) and any(
+            "A test quarter" in m.value for m in at.markdown
+        )
         with collect.connect(demo_db) as db:
             report.store(db, "2026-W41", "## A better week", {"driving": {"trips": 2}}, "sonnet")
-        at.segmented_control(key="period").set_value(0).run()                     # All: the latest week wins
-        assert any("A better week" in m.value for m in at.markdown) and not any("A test week" in m.value for m in at.markdown)
+        at.segmented_control(key="period").set_value(0).run()  # All: the latest week wins
+        assert any("A better week" in m.value for m in at.markdown) and not any(
+            "A test week" in m.value for m in at.markdown
+        )
         assert any("Latest week" in c.value for c in at.caption)
         at.segmented_control(key="period").set_value(1).run()
         assert any("Reports start at 7 days" in c.value for c in at.caption)
@@ -195,11 +233,25 @@ def test_invited_viewer_can_read_but_not_edit(app, demo_db, monkeypatch):
         app.user = {"is_logged_in": True, "email": "viewer@example.com", "email_verified": True}
         at = app.run()
         assert not at.exception
-        assert [t.label for t in at.tabs] == ["Now", "Report", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data"]
+        assert [t.label for t in at.tabs] == [
+            "Now",
+            "Report",
+            "Trips",
+            "Charging",
+            "Battery",
+            "Insights",
+            "Path",
+            "Air",
+            "Data",
+        ]
         assert any("Viewer" in c.value for c in at.sidebar.caption)
         assert [b for b in at.sidebar.button if b.label == "Sign out"]
         assert any("Admin access is required" in c.value for c in at.caption)
-        assert not [b for b in at.button if b.label in ("Save", "Save label", "Generate report", "Run due reports", "Save schedule", "Add user")]
+        assert not [
+            b
+            for b in at.button
+            if b.label in ("Save", "Save label", "Generate report", "Run due reports", "Save schedule", "Add user")
+        ]
     finally:
         with collect.connect(demo_db) as db:
             db.execute("DELETE FROM users")
@@ -219,7 +271,11 @@ def test_now_fragment_gates_revoked_viewer(app, demo_db, monkeypatch):
         st.cache_data.clear()
         monkeypatch.setattr(derive, "load", lambda *_: pytest.fail("telemetry read after access revoked"))
         orig = lsr.RerunData
-        monkeypatch.setattr(lsr, "RerunData", lambda *a, **kw: orig(*a, **kw, fragment_id_queue=[frag_id], is_fragment_scoped_rerun=True))
+        monkeypatch.setattr(
+            lsr,
+            "RerunData",
+            lambda *a, **kw: orig(*a, **kw, fragment_id_queue=[frag_id], is_fragment_scoped_rerun=True),
+        )
         at.run()
         assert not at.exception and len(at.tabs) == 0 and not at.metric
         assert any("not authorized" in e.value for e in at.error)
@@ -279,7 +335,9 @@ def test_place_labels_can_be_set_and_removed(app, demo_db):
     assert not at.exception
     with collect.connect(demo_db) as db:
         assert list(path.load_labels(db).values()) == ["Gym"]
-    assert any(o.startswith("Gym (") for o in at.selectbox(key="path_label_pick").options)     # the label replaced the automatic name
+    assert any(
+        o.startswith("Gym (") for o in at.selectbox(key="path_label_pick").options
+    )  # the label replaced the automatic name
     next(b for b in at.button if b.label == "Remove label").click().run()
     assert not at.exception
     with collect.connect(demo_db) as db:
@@ -320,8 +378,12 @@ def test_air_tab_with_aqi_only_readings_renders_cleanly(app, tmp_path, monkeypat
     with collect.connect(path) as db:
         for days_back, aqi in ((1, 18), (0, 22)):
             t = now - days_back * 86400
-            collect.store(db, synthetic_db.VIN, "preCleaning",
-                          {"timestamp": {"seconds": t}, "measuredAirQualityIndex": aqi, "measurementDate": {"seconds": t}})
+            collect.store(
+                db,
+                synthetic_db.VIN,
+                "preCleaning",
+                {"timestamp": {"seconds": t}, "measuredAirQualityIndex": aqi, "measurementDate": {"seconds": t}},
+            )
         db.commit()
     monkeypatch.setattr(collect, "DB_PATH", path)
     at = app.run()

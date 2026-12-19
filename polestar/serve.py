@@ -3,6 +3,7 @@
 Writes the OIDC settings (`AUTH_*` env vars or `[auth]` in config.toml) to a private temporary Streamlit
 secrets file, runs `streamlit run app.py --secrets.files=<that file>`, and deletes the file on exit. Passing
 the file explicitly also stops Streamlit from picking up any stray `.streamlit/secrets.toml`."""
+
 import os
 import signal
 import subprocess
@@ -17,8 +18,15 @@ APP_PATH = Path(__file__).resolve().parent.parent / "app.py"
 
 
 def build_command(secrets_path, argv=None, app_path=None):
-    return [sys.executable, "-m", "streamlit", "run", str(app_path or APP_PATH),
-            f"--secrets.files={secrets_path}", *(argv or ())]
+    return [
+        sys.executable,
+        "-m",
+        "streamlit",
+        "run",
+        str(app_path or APP_PATH),
+        f"--secrets.files={secrets_path}",
+        *(argv or ()),
+    ]
 
 
 def run(argv=None, app_path=None):

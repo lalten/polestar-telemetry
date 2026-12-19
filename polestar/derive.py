@@ -4,9 +4,10 @@ Snapshots are sparse and event-driven, so everything here is an estimate:
 energy comes from SoC deltas x battery capacity (BATTERY_KWH) or from
 integrating reported charging power.
 """
+
+import json
 from bisect import bisect_left
 from contextlib import closing
-import json
 
 import pandas as pd
 
@@ -20,11 +21,13 @@ def default_battery_kwh(cfg=None):
     if BATTERY_KWH != config.DEFAULT_BATTERY_KWH:
         return float(BATTERY_KWH)
     return float((cfg if cfg is not None else config.load())["battery_kwh"])
-MIN_KM_FOR_ENERGY = 3      # SoC moves in 1 % steps (~0.8 kWh): shorter trips get no energy estimate
+
+
+MIN_KM_FOR_ENERGY = 3  # SoC moves in 1 % steps (~0.8 kWh): shorter trips get no energy estimate
 MAX_TRIP_HOURS_FOR_ENERGY = 12  # longer driving windows usually mean a missed stop event / telemetry gap
-MAX_SOC_GAIN_PCT = 10      # downhill regen can gain SoC; larger gains signal an unrecorded charge
-TRIP_GAP_S = 15 * 60       # fallback (no usage-mode data): odometer readings further apart than this start a new trip
-CHARGE_GAP_S = 2 * 3600    # charging readings further apart than this start a new session
+MAX_SOC_GAIN_PCT = 10  # downhill regen can gain SoC; larger gains signal an unrecorded charge
+TRIP_GAP_S = 15 * 60  # fallback (no usage-mode data): odometer readings further apart than this start a new trip
+CHARGE_GAP_S = 2 * 3600  # charging readings further apart than this start a new session
 CHARGING_STATES = {
     "CHARGING_STATUS_V2_CHARGING",
     "CHARGING_STATUS_V2_CHARGING_IS_EN_ROUTE",
@@ -55,9 +58,16 @@ def _asof(df, times, cols, direction="backward", tolerance="1h"):
     # normalise both sides to UTC/ns: callers may hold local-tz or different-resolution times
     utc_ns = "datetime64[ns, UTC]"
     left = pd.DataFrame({"time": pd.to_datetime(times, utc=True).astype(utc_ns)})
-    right = df[["time", *cols]].assign(time=pd.to_datetime(df["time"], utc=True).astype(utc_ns)).sort_values("time", kind="stable")
+    right = (
+        df[["time", *cols]]
+        .assign(time=pd.to_datetime(df["time"], utc=True).astype(utc_ns))
+        .sort_values("time", kind="stable")
+    )
     out = pd.merge_asof(
-        left, right, on="time", direction=direction,
+        left,
+        right,
+        on="time",
+        direction=direction,
         tolerance=pd.Timedelta(tolerance) if tolerance else None,
     )
     return out[cols]
@@ -157,8 +167,11 @@ def trips(odometer, battery, location=None, availability=None, battery_kwh=None)
         t["soc_start"] = t["soc_end"] = float("nan")
     else:
         status_ch = battery["chargingStatusV2"].isin(CHARGING_STATES) if "chargingStatusV2" in battery else False
-        power_ch = (pd.to_numeric(battery["chargingPowerWatts"], errors="coerce").fillna(0) > 0
-                    if "chargingPowerWatts" in battery else False)
+        power_ch = (
+            pd.to_numeric(battery["chargingPowerWatts"], errors="coerce").fillna(0) > 0
+            if "chargingPowerWatts" in battery
+            else False
+        )
         b = battery.assign(at=battery["time"], charging=status_ch | power_ch)
         valid = b[col].notna()
         start_m = _asof(b[valid], t["start"], [col, "at"])
@@ -192,8 +205,19 @@ def trips(odometer, battery, location=None, availability=None, battery_kwh=None)
 
 def charge_sessions(battery, battery_kwh=None):
     """One row per charging session (consecutive charging readings). `battery_kwh` overrides the default."""
-    cols = ["start", "end", "minutes", "soc_start", "soc_end", "kwh_from_soc", "kwh_from_power", "peak_kw", "type",
-            "median_amps", "partial"]
+    cols = [
+        "start",
+        "end",
+        "minutes",
+        "soc_start",
+        "soc_end",
+        "kwh_from_soc",
+        "kwh_from_power",
+        "peak_kw",
+        "type",
+        "median_amps",
+        "partial",
+    ]
     if battery.empty or "chargingStatusV2" not in battery:
         return pd.DataFrame(columns=cols)
     b = battery.sort_values("time").reset_index(drop=True)
@@ -212,25 +236,32 @@ def charge_sessions(battery, battery_kwh=None):
         kwh_power = float(((power + power.shift().fillna(power)) / 2 * hours).sum())
         soc = pd.to_numeric(g["batteryChargeLevelPercentage"], errors="coerce")
         types = g["chargingType"].dropna() if "chargingType" in g else pd.Series(dtype=str)
-        amps = pd.to_numeric(g["chargingCurrentAmps"], errors="coerce") if "chargingCurrentAmps" in g else pd.Series(dtype=float)
-        rows.append({
-            "start": g["time"].iloc[0],
-            "end": g["time"].iloc[-1],
-            "minutes": (g["time"].iloc[-1] - g["time"].iloc[0]).total_seconds() / 60,
-            "soc_start": soc.iloc[0],
-            "soc_end": soc.iloc[-1],
-            "kwh_from_soc": (soc.iloc[-1] - soc.iloc[0]) / 100 * kwh_cap,
-            "kwh_from_power": kwh_power,
-            "peak_kw": power.max(),
-            "type": types.mode().iloc[0].removeprefix("CHARGING_TYPE_") if not types.empty else None,
-            "median_amps": amps.median() if amps.notna().any() else None,
-            "partial": partial,   # started before tracking: energy and SoC change are lower bounds
-        })
+        amps = (
+            pd.to_numeric(g["chargingCurrentAmps"], errors="coerce")
+            if "chargingCurrentAmps" in g
+            else pd.Series(dtype=float)
+        )
+        rows.append(
+            {
+                "start": g["time"].iloc[0],
+                "end": g["time"].iloc[-1],
+                "minutes": (g["time"].iloc[-1] - g["time"].iloc[0]).total_seconds() / 60,
+                "soc_start": soc.iloc[0],
+                "soc_end": soc.iloc[-1],
+                "kwh_from_soc": (soc.iloc[-1] - soc.iloc[0]) / 100 * kwh_cap,
+                "kwh_from_power": kwh_power,
+                "peak_kw": power.max(),
+                "type": types.mode().iloc[0].removeprefix("CHARGING_TYPE_") if not types.empty else None,
+                "median_amps": amps.median() if amps.notna().any() else None,
+                "partial": partial,  # started before tracking: energy and SoC change are lower bounds
+            }
+        )
     return pd.DataFrame(rows, columns=cols)
 
 
 def derive_all(path):
     from .collect import connect
+
     with closing(connect(path)) as db:
         b, o, a = load(db, "battery"), load(db, "odometer"), load(db, "availability")
     return trips(o, b, availability=a), charge_sessions(b)
@@ -242,7 +273,9 @@ def idle_drain(battery, trip_table, tz=None):
     if battery.empty or "batteryChargeLevelPercentage" not in battery:
         return pd.DataFrame(columns=["date", "soc_lost_pct"])
     b = battery.dropna(subset=["batteryChargeLevelPercentage"]).sort_values("time").reset_index(drop=True)
-    charging = b["chargingStatusV2"].isin(CHARGING_STATES) if "chargingStatusV2" in b else pd.Series(False, index=b.index)
+    charging = (
+        b["chargingStatusV2"].isin(CHARGING_STATES) if "chargingStatusV2" in b else pd.Series(False, index=b.index)
+    )
     prev = b.shift()
     drop = prev["batteryChargeLevelPercentage"] - b["batteryChargeLevelPercentage"]
     ok = (drop > 0) & ~charging & ~charging.shift(fill_value=False)
@@ -303,15 +336,15 @@ def price_sessions(sessions, location, cfg, battery=None, manual=None, locations
         name = label or (loc["name"] if loc else None)
         price = loc["price_per_kwh"] if loc else cfg["default_price"]
         cost = sess["kwh_from_power"] * price if price is not None else float("nan")
-        cheapest = cost          # no tariff windows: nothing cheaper to compare with
+        cheapest = cost  # no tariff windows: nothing cheaper to compare with
         if loc and loc.get("tariff") and battery is not None and not battery.empty:
             window = battery[(battery["time"] >= sess["start"]) & (battery["time"] <= sess["end"])]
             if len(window) > 1:
                 cost, cheapest = _tou_cost(window, loc, tz)
                 price = cost / sess["kwh_from_power"] if sess["kwh_from_power"] else price
-        fee = float(loc.get("session_fee") or 0) if loc else 0.0    # fixed charge per session at this place
+        fee = float(loc.get("session_fee") or 0) if loc else 0.0  # fixed charge per session at this place
         if fee and pd.notna(cost):
-            cost, cheapest = cost + fee, cheapest + fee            # a fee does not change what timing could save
+            cost, cheapest = cost + fee, cheapest + fee  # a fee does not change what timing could save
         names.append(name)
         prices.append(price)
         costs.append(cost)
@@ -333,7 +366,9 @@ def price_sessions(sessions, location, cfg, battery=None, manual=None, locations
         out.loc[hit, "cost_cheapest"] = out.loc[hit, "cost"]
         out.loc[hit, "saving"] = 0.0
         out.loc[hit, "fee"] = 0.0
-        out.loc[hit, "price_per_kwh"] = out.loc[hit, "cost"] / out.loc[hit, "kwh_from_power"].where(out["kwh_from_power"] > 0)
+        out.loc[hit, "price_per_kwh"] = out.loc[hit, "cost"] / out.loc[hit, "kwh_from_power"].where(
+            out["kwh_from_power"] > 0
+        )
         out.loc[hit, "manual"] = True
     return out
 
@@ -354,13 +389,15 @@ def air_quality(pre):
     if pre.empty or "measuredAirQualityIndex" not in pre:
         return pd.DataFrame(columns=cols)
     event = pre["time"].dt.tz_convert("UTC").astype("datetime64[ns, UTC]")
-    out = pd.DataFrame({
-        "time": _epoch(pre, "measurementDate").fillna(event),
-        "aqi": pd.to_numeric(pre["measuredAirQualityIndex"], errors="coerce"),
-        "pm25": pd.to_numeric(pre.get("measuredParticulateMatter25"), errors="coerce"),
-        "last_cycle": _epoch(pre, "lastCycleCompleted"),
-        "cycle_valid": pre.get("lastCycleValid"),
-    })
+    out = pd.DataFrame(
+        {
+            "time": _epoch(pre, "measurementDate").fillna(event),
+            "aqi": pd.to_numeric(pre["measuredAirQualityIndex"], errors="coerce"),
+            "pm25": pd.to_numeric(pre.get("measuredParticulateMatter25"), errors="coerce"),
+            "last_cycle": _epoch(pre, "lastCycleCompleted"),
+            "cycle_valid": pre.get("lastCycleValid"),
+        }
+    )
     out = out.dropna(subset=["aqi", "pm25"], how="all").drop_duplicates("time")
     return out.sort_values("time").reset_index(drop=True)[cols]
 
@@ -372,8 +409,14 @@ def air_daily(air, tz=None):
         return pd.DataFrame(columns=cols)
     day = air["time"].dt.tz_convert(tz).dt.date if tz else air["time"].dt.date
     g = air.assign(date=day).groupby("date")
-    out = g.agg(aqi_avg=("aqi", "mean"), aqi_max=("aqi", "max"), pm25_min=("pm25", "min"), pm25_avg=("pm25", "mean"),
-                pm25_max=("pm25", "max"), readings=("aqi", "size")).reset_index()
+    out = g.agg(
+        aqi_avg=("aqi", "mean"),
+        aqi_max=("aqi", "max"),
+        pm25_min=("pm25", "min"),
+        pm25_avg=("pm25", "mean"),
+        pm25_max=("pm25", "max"),
+        readings=("aqi", "size"),
+    ).reset_index()
     return out[cols]
 
 
@@ -382,5 +425,8 @@ def cleaning_cycles(air):
     if air.empty or air["last_cycle"].isna().all():
         return pd.DataFrame(columns=["completed", "valid"])
     c = air.dropna(subset=["last_cycle"]).groupby("last_cycle", as_index=False)["cycle_valid"].last()
-    return c.rename(columns={"last_cycle": "completed", "cycle_valid": "valid"}).sort_values(
-        "completed", ascending=False).reset_index(drop=True)
+    return (
+        c.rename(columns={"last_cycle": "completed", "cycle_valid": "valid"})
+        .sort_values("completed", ascending=False)
+        .reset_index(drop=True)
+    )
