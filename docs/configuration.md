@@ -1,13 +1,14 @@
 # Configuration
 
-Every application setting can be configured in **both** environment variables (or `.env`) and `config.toml`.
+Every application setting can be configured in **both** environment variables (or `.env`) and `config.toml`. Most operational, threshold, pricing, and integration settings can also be edited at runtime from the admin-only **Settings** tab in the dashboard (stored in the SQLite `settings` table).
 
-**Precedence:** explicit CLI/function argument > environment variable > `config.toml` > built-in default.
+**Precedence:** explicit CLI/function argument > UI (**Settings** tab / SQLite) > environment variable > `config.toml` > built-in default.
 
 - Empty or whitespace-only environment variables fall back to `config.toml`, then the default.
 - For `timezone`, ambient OS `TZ` is checked between `config.toml` and the built-in default (`Europe/Paris`).
-- `config.toml` is re-read on every poll (and on dashboard reload), so edits apply without a restart.
-- Secrets (Polestar credentials, alert URLs, LLM API keys) are accepted in both places, but **`.env` is recommended** — especially in Docker, where `/data/config.toml` is shared between `collector` and `app`.
+- `config.toml` and the SQLite `settings` table are re-read on every poll (and on dashboard reload), so edits apply without a restart. The collector also reloads Polestar credentials and waits cleanly in `--loop` mode until they are configured.
+- **Bootstrap-only settings** (`db_path`, `CONFIG_PATH`, `BIND_ADDR`, `PORT`, `DATA_DIR`, `PUID`/`PGID`, `[backup] dir`, and all `[auth]` / `AUTH_*` keys) cannot be changed from the UI and remain env/`config.toml` only.
+- Secrets (Polestar credentials, alert URLs, LLM API keys) are accepted in `.env`, `config.toml`, and the **Settings** tab (write-only inputs). **`.env` is recommended** when you want to keep credentials out of the database — secrets entered in the UI are stored in `telemetry.db` and included in automatic SQLite backups.
 
 ## Complete reference (`config.toml` ↔ environment variable)
 
@@ -72,7 +73,7 @@ For dashboard OIDC sign-in, set the five `AUTH_*` provider keys (or `[auth]` in 
 
 Personal and gitignored; copy [`config.example.toml`](../config.example.toml). It is re-read on every poll, so edits apply without a restart.
 
-- **Locations and prices:** one `[[location]]` per place with `name`, `lat`, `lon`, `radius_m` and `price_per_kwh` (or set `LOCATIONS` as a JSON array of objects). A charge session is priced by the position the car last reported before it started.
+- **Locations and prices:** one `[[location]]` per place with `name`, `lat`, `lon`, `radius_m` and `price_per_kwh` (or set `LOCATIONS` as a JSON array of objects, or manage them in the admin **Settings** tab). A charge session is priced by the position the car last reported before it started.
   - Optional `[[location.tariff]]` sub-tables give time-of-use pricing: `from`, `to`, `price_per_kwh` and an optional `days` list such as `["sat", "sun"]`. Windows may cross midnight, and `from = to` means the whole day. Each reading interval of a session is priced separately.
   - Optional `session_fee` is a fixed amount added once to each charging session at that place.
   - `[pricing] default_price_per_kwh` (env: `PRICING_DEFAULT_PRICE_PER_KWH`) covers charges away from any listed place. When unset, the cost there is unknown.

@@ -54,7 +54,7 @@ def _override_label(keys, overrides):
     return "Using environment / config.toml / built-in defaults."
 
 
-def _save(db_path, items, label, clear_widget_keys=()):
+def _save(db_path, items, label, clear_widget_keys=(), reset_loc_draft=False):
     if not auth.can_edit(db_path):
         st.error("Admin access is required to change settings.", icon=":material/lock:")
         return
@@ -66,6 +66,8 @@ def _save(db_path, items, label, clear_widget_keys=()):
         return
     if clear_widget_keys:
         st.session_state["settings_clear_secret_keys"] = list(clear_widget_keys)
+    if reset_loc_draft:
+        st.session_state["settings_reset_loc_draft"] = True
     st.cache_data.clear()
     st.session_state["settings_notice"] = ("success", f"Saved {label}.")
     st.rerun()
@@ -484,7 +486,285 @@ def _render_credentials(db_path, cfg, base_cfg, overrides):
     _render_secret_clear_buttons(db_path, ALERT_SECRET_FIELDS, overrides)
 
 
-def render(db_path, cfg, base_cfg, overrides, vins=()):
+def _empty_loc_draft():
+    return {
+        "name": "",
+        "lat": 0.0,
+        "lon": 0.0,
+        "radius_m": settings.DEFAULT_RADIUS_M,
+        "price_per_kwh": 0.0,
+        "session_fee": None,
+        "tariff": [],
+    }
+
+
+def _tariff_summary(loc):
+    tariffs = loc.get("tariff") or []
+    if not tariffs:
+        return ""
+    parts = []
+    for t in tariffs:
+        days = f" ({', '.join(t['days'])})" if t.get("days") else ""
+        parts.append(f"{t['from']}–{t['to']} €{t['price_per_kwh']:.3f}/kWh{days}")
+    return " · Tariffs: " + "; ".join(parts)
+
+
+def _sync_loc_draft(draft, nonce):
+    tariffs = []
+    for idx, t in enumerate(draft["tariff"]):
+        tariffs.append(
+            {
+                "from": st.session_state.get(f"loc_{nonce}_t_from_{idx}", t["from"]),
+                "to": st.session_state.get(f"loc_{nonce}_t_to_{idx}", t["to"]),
+                "price_per_kwh": st.session_state.get(f"loc_{nonce}_t_price_{idx}", t["price_per_kwh"]),
+                "days": list(st.session_state.get(f"loc_{nonce}_t_days_{idx}", t.get("days", []))),
+            }
+        )
+    return {
+        "name": st.session_state.get(f"loc_{nonce}_name", draft["name"]),
+        "lat": float(st.session_state.get(f"loc_{nonce}_lat", draft["lat"])),
+        "lon": float(st.session_state.get(f"loc_{nonce}_lon", draft["lon"])),
+        "radius_m": float(st.session_state.get(f"loc_{nonce}_radius", draft["radius_m"])),
+        "price_per_kwh": float(st.session_state.get(f"loc_{nonce}_price", draft["price_per_kwh"])),
+        "session_fee": st.session_state.get(f"loc_{nonce}_fee", draft["session_fee"]),
+        "tariff": tariffs,
+    }
+
+
+def _draft_to_location(draft):
+    item = {
+        "name": draft["name"],
+        "lat": float(draft["lat"]),
+        "lon": float(draft["lon"]),
+        "radius_m": float(draft["radius_m"]),
+        "price_per_kwh": float(draft["price_per_kwh"]),
+    }
+    if draft["session_fee"] is not None:
+        item["session_fee"] = float(draft["session_fee"])
+    if draft["tariff"]:
+        item["tariff"] = [
+            {
+                "from": t["from"],
+                "to": t["to"],
+                "price_per_kwh": float(t["price_per_kwh"]),
+                **({"days": t["days"]} if t.get("days") else {}),
+            }
+            for t in draft["tariff"]
+        ]
+    return item
+
+
+def _bump_loc_draft(draft, edit_index=None):
+    st.session_state["loc_draft"] = draft
+    st.session_state["loc_edit_index"] = edit_index
+    st.session_state["loc_draft_nonce"] = st.session_state.get("loc_draft_nonce", 0) + 1
+
+
+def _render_locations(db_path, cfg, overrides, coord_presets):
+    if st.session_state.pop("settings_reset_loc_draft", False):
+        _bump_loc_draft(_empty_loc_draft(), edit_index=None)
+    st.subheader("Locations & pricing")
+
+    with st.form("settings_default_price", border=True):
+        default_price = cfg["default_price"]
+        price_in = st.number_input(
+            "Default away price (€/kWh)",
+            min_value=0.0,
+            max_value=10.0,
+            value=max(0.0, float(default_price)) if default_price is not None else None,
+            step=0.01,
+            format="%.4f",
+            key="set_default_price",
+            placeholder="Unset",
+            help="Used for charge sessions away from any configured location. Leave blank for unknown cost.",
+        )
+        st.caption(_override_label(("pricing.default_price_per_kwh",), overrides))
+        b1, b2 = st.columns(2)
+        if b1.form_submit_button("Save default price", width="stretch"):
+            _save(
+                db_path,
+                {"pricing.default_price_per_kwh": float(price_in) if price_in is not None else None},
+                "default away price",
+            )
+        if b2.form_submit_button(
+            "Reset default price",
+            width="stretch",
+            disabled="pricing.default_price_per_kwh" not in overrides,
+        ):
+            _reset(db_path, ("pricing.default_price_per_kwh",), "default away price")
+
+    locations = list(cfg.get("locations", []))
+    st.markdown("**Configured locations**")
+    st.caption(_override_label(("locations",), overrides))
+    if not locations:
+        st.caption("No locations configured yet.")
+    for idx, loc in enumerate(locations):
+        with st.container(border=True):
+            c1, c2, c3 = st.columns([4, 1, 1], vertical_alignment="center")
+            fee_txt = f" · €{loc['session_fee']:.2f} fee" if loc.get("session_fee") is not None else ""
+            c1.markdown(f"**{loc['name']}** — €{loc['price_per_kwh']:.3f}/kWh{fee_txt}")
+            c1.caption(
+                f"{loc['lat']:.5f}, {loc['lon']:.5f} · radius {loc.get('radius_m', settings.DEFAULT_RADIUS_M)} m"
+                + _tariff_summary(loc)
+            )
+            if c2.button("Edit", key=f"loc_edit_{idx}", width="stretch"):
+                draft = {
+                    "name": loc["name"],
+                    "lat": float(loc["lat"]),
+                    "lon": float(loc["lon"]),
+                    "radius_m": float(loc.get("radius_m", settings.DEFAULT_RADIUS_M)),
+                    "price_per_kwh": float(loc["price_per_kwh"]),
+                    "session_fee": float(loc["session_fee"]) if loc.get("session_fee") is not None else None,
+                    "tariff": [
+                        {
+                            "from": t["from"],
+                            "to": t["to"],
+                            "price_per_kwh": float(t["price_per_kwh"]),
+                            "days": list(t.get("days", [])),
+                        }
+                        for t in loc.get("tariff", [])
+                    ],
+                }
+                _bump_loc_draft(draft, edit_index=idx)
+                st.rerun()
+            if c3.button("Delete", key=f"loc_del_{idx}", width="stretch"):
+                updated = [item for i, item in enumerate(locations) if i != idx]
+                _save(db_path, {"locations": updated}, f"locations (removed {loc['name']})", reset_loc_draft=True)
+
+    if st.button(
+        "Reset locations to default",
+        width="stretch",
+        disabled="locations" not in overrides,
+        key="reset_locations_default",
+    ):
+        _reset(db_path, ("locations",), "locations")
+
+    draft = st.session_state.setdefault("loc_draft", _empty_loc_draft())
+    edit_idx = st.session_state.get("loc_edit_index")
+    nonce = st.session_state.setdefault("loc_draft_nonce", 0)
+    heading = f"Edit location: {draft['name']}" if edit_idx is not None else "Add location"
+    with st.container(border=True):
+        st.markdown(f"**{heading}**")
+        if coord_presets:
+            p1, p2 = st.columns([3, 1], vertical_alignment="bottom")
+            preset_idx = p1.selectbox(
+                "Prefill coordinates from known place",
+                range(len(coord_presets)),
+                format_func=lambda i: f"{coord_presets[i][0]} ({coord_presets[i][1]:.4f}, {coord_presets[i][2]:.4f})",
+                key="loc_preset_select",
+            )
+            if p2.button("Fill coordinates", width="stretch", key="loc_fill_coords"):
+                synced = _sync_loc_draft(draft, nonce)
+                p_label, p_lat, p_lon = coord_presets[preset_idx]
+                synced["lat"] = float(p_lat)
+                synced["lon"] = float(p_lon)
+                if not synced["name"].strip() and p_label != "Car's last position":
+                    synced["name"] = p_label[: settings.MAX_LOCATION_NAME]
+                _bump_loc_draft(synced, edit_index=edit_idx)
+                st.rerun()
+
+        r1c1, r1c2, r1c3 = st.columns([2, 1, 1])
+        r1c1.text_input(
+            "Name",
+            value=draft["name"],
+            max_chars=settings.MAX_LOCATION_NAME,
+            key=f"loc_{nonce}_name",
+            placeholder="e.g. Home",
+        )
+        r1c2.number_input(
+            "Latitude",
+            min_value=-90.0,
+            max_value=90.0,
+            value=float(draft["lat"]),
+            format="%.6f",
+            key=f"loc_{nonce}_lat",
+        )
+        r1c3.number_input(
+            "Longitude",
+            min_value=-180.0,
+            max_value=180.0,
+            value=float(draft["lon"]),
+            format="%.6f",
+            key=f"loc_{nonce}_lon",
+        )
+
+        r2c1, r2c2, r2c3 = st.columns(3)
+        r2c1.number_input(
+            "Radius (m)",
+            min_value=1.0,
+            max_value=10000.0,
+            value=float(draft["radius_m"]),
+            step=10.0,
+            key=f"loc_{nonce}_radius",
+        )
+        r2c2.number_input(
+            "Base price (€/kWh)",
+            min_value=0.0,
+            max_value=10.0,
+            value=float(draft["price_per_kwh"]),
+            step=0.01,
+            format="%.4f",
+            key=f"loc_{nonce}_price",
+        )
+        r2c3.number_input(
+            "Session fee (€, optional)",
+            min_value=0.0,
+            max_value=100.0,
+            value=float(draft["session_fee"]) if draft["session_fee"] is not None else None,
+            step=0.1,
+            format="%.2f",
+            placeholder="None",
+            key=f"loc_{nonce}_fee",
+        )
+
+        st.caption("Time-of-use tariffs (optional). Windows may cross midnight; `from = to` means the whole day.")
+        for t_idx, t in enumerate(draft["tariff"]):
+            tc1, tc2, tc3, tc4, tc5 = st.columns([1, 1, 1, 2, 1], vertical_alignment="bottom")
+            tc1.text_input("From (HH:MM)", value=t["from"], key=f"loc_{nonce}_t_from_{t_idx}", max_chars=5)
+            tc2.text_input("To (HH:MM)", value=t["to"], key=f"loc_{nonce}_t_to_{t_idx}", max_chars=5)
+            tc3.number_input(
+                "Price (€/kWh)",
+                min_value=0.0,
+                max_value=10.0,
+                value=float(t["price_per_kwh"]),
+                step=0.01,
+                format="%.4f",
+                key=f"loc_{nonce}_t_price_{t_idx}",
+            )
+            tc4.multiselect(
+                "Days (blank = all)",
+                list(settings.VALID_DAYS),
+                default=list(t.get("days", [])),
+                key=f"loc_{nonce}_t_days_{t_idx}",
+            )
+            if tc5.button("Remove", key=f"loc_rm_tariff_{t_idx}", width="stretch"):
+                synced = _sync_loc_draft(draft, nonce)
+                synced["tariff"].pop(t_idx)
+                _bump_loc_draft(synced, edit_index=edit_idx)
+                st.rerun()
+
+        if st.button("Add tariff window", key="loc_add_tariff"):
+            synced = _sync_loc_draft(draft, nonce)
+            synced["tariff"].append({"from": "23:00", "to": "07:00", "price_per_kwh": 0.0, "days": []})
+            _bump_loc_draft(synced, edit_index=edit_idx)
+            st.rerun()
+
+        a1, a2 = st.columns(2)
+        if a1.button("Save location", width="stretch", key="loc_save_btn"):
+            synced = _sync_loc_draft(draft, nonce)
+            cand = _draft_to_location(synced)
+            updated = list(locations)
+            if edit_idx is not None and 0 <= edit_idx < len(updated):
+                updated[edit_idx] = cand
+            else:
+                updated.append(cand)
+            _save(db_path, {"locations": updated}, f"location {cand['name']}", reset_loc_draft=True)
+        if edit_idx is not None and a2.button("Cancel edit", width="stretch", key="loc_cancel_btn"):
+            _bump_loc_draft(_empty_loc_draft(), edit_index=None)
+            st.rerun()
+
+
+def render(db_path, cfg, base_cfg, overrides, vins=(), coord_presets=()):
     """Render the admin-only Settings tab."""
     _notice()
     st.caption(
@@ -492,6 +772,7 @@ def render(db_path, cfg, base_cfg, overrides, vins=()):
         "Bootstrap settings (`DB_PATH`, `CONFIG_PATH`, `AUTH_*`, `BACKUP_DIR`) remain env/config only."
     )
     _render_general(db_path, cfg, overrides, vins)
+    _render_locations(db_path, cfg, overrides, coord_presets)
     _render_polling(db_path, cfg, base_cfg, overrides)
     _render_thresholds(db_path, cfg, overrides)
     _render_reports(db_path, cfg, overrides)
