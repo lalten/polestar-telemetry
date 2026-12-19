@@ -38,7 +38,7 @@ repos:
         name: jactionlint
         entry: jactionlint
         language: python
-        additional_dependencies: [jactionlint]
+        additional_dependencies: [jactionlint, shellcheck-py]
         types: [yaml]
         files: ^(\.github/workflows/|\.github/dependabot\.ya?ml$|(.*/)?action\.ya?ml$)
 
