@@ -7,7 +7,7 @@ import streamlit as st
 import streamlit.testing.v1.local_script_runner as lsr
 from streamlit.testing.v1 import AppTest
 
-from demo import make_demo_db
+from tests import synthetic_db
 from polestar import admin, collect, costs, derive, place_labels, report
 
 
@@ -15,8 +15,8 @@ from polestar import admin, collect, costs, derive, place_labels, report
 def demo_db(tmp_path_factory):
     path = str(tmp_path_factory.mktemp("demo") / "demo.db")
     db = collect.connect(path)
-    for ts, domain, payload in sorted(make_demo_db.build(time.time() - 120), key=lambda e: e[0]):
-        collect.store(db, make_demo_db.VIN, domain, payload)
+    for ts, domain, payload in sorted(synthetic_db.build(time.time() - 120), key=lambda e: e[0]):
+        collect.store(db, synthetic_db.VIN, domain, payload)
     db.commit()
     return path
 
@@ -24,8 +24,7 @@ def demo_db(tmp_path_factory):
 @pytest.fixture
 def app(demo_db, monkeypatch):
     monkeypatch.setattr(collect, "DB_PATH", demo_db)
-    monkeypatch.setenv("CONFIG_PATH", str(Path(__file__).parent.parent / "demo" / "config.toml"))
-    monkeypatch.delenv("POLESTAR_MOCK", raising=False)
+    monkeypatch.setenv("CONFIG_PATH", str(Path(__file__).parent / "synthetic_config.toml"))
     monkeypatch.setenv("ADMIN_PASSWORD", "s3cret")
     monkeypatch.setattr(report, "load_dotenv", lambda: None)
     for var in (
@@ -45,27 +44,11 @@ def test_dashboard_renders_without_exceptions(app):
 
 def test_report_tab_is_hidden_when_the_integration_is_disabled(app, tmp_path, monkeypatch):
     cfg = tmp_path / "off.toml"
-    cfg.write_text((Path(__file__).parent.parent / "demo" / "config.toml").read_text().replace("[report]", "[report]\nenabled = false"))
+    cfg.write_text((Path(__file__).parent / "synthetic_config.toml").read_text().replace("[report]", "[report]\nenabled = false"))
     monkeypatch.setenv("CONFIG_PATH", str(cfg))
     at = app.run()
     assert not at.exception
     assert [t.label for t in at.tabs] == ["Now", "Trips", "Charging", "Battery", "Insights", "Path", "Air", "Data"]
-
-
-def test_mock_tabs_only_with_the_mock_flag(app, monkeypatch):
-    monkeypatch.setenv("POLESTAR_MOCK", "1")
-    at = app.run()
-    assert not at.exception
-    assert [t.label for t in at.tabs][9:] == ["Compare (mock)"]
-
-
-def test_demo_ribbon_only_in_the_demo(app, monkeypatch):
-    monkeypatch.delenv("POLESTAR_DEMO", raising=False)
-    assert not any('class="demo-ribbon"' in m.value for m in app.run().markdown)
-    monkeypatch.setenv("POLESTAR_DEMO", "1")
-    at = app.run()
-    assert not at.exception
-    assert any('class="demo-ribbon"' in m.value and "#quick-start" in m.value for m in at.markdown)
 
 
 def test_battery_capacity_is_per_session_not_a_module_global(app):
@@ -168,11 +151,9 @@ def test_report_tab_follows_the_period(app, demo_db):
         assert any("A test week" in m.value for m in at.markdown) and any("A test quarter" in m.value for m in at.markdown)
         with collect.connect(demo_db) as db:
             report.store(db, "2026-W41", "## A better week", {"driving": {"trips": 2}}, "sonnet")
-            report.store_grade(db, "2026-W41", 9, "Spots the peak-rate habit.")
-            report.store_grade(db, "2026-W40", 5, "Flat.")
-        at.segmented_control(key="period").set_value(0).run()                     # All: the best graded week wins
+        at.segmented_control(key="period").set_value(0).run()                     # All: the latest week wins
         assert any("A better week" in m.value for m in at.markdown) and not any("A test week" in m.value for m in at.markdown)
-        assert any("Best week" in c.value and "9/10: Spots the peak-rate habit." in c.value for c in at.caption)
+        assert any("Latest week" in c.value for c in at.caption)
         at.segmented_control(key="period").set_value(1).run()
         assert any("Reports start at 7 days" in c.value for c in at.caption)
         assert not at.exception
@@ -248,7 +229,7 @@ def test_place_labels_need_the_admin_password_then_can_be_set_and_removed(app, d
 
 
 def test_timezone_change_refreshes_dashboard(app, demo_db, tmp_path, monkeypatch):
-    base = (Path(__file__).parent.parent / "demo" / "config.toml").read_text()
+    base = (Path(__file__).parent / "synthetic_config.toml").read_text()
     cfg = tmp_path / "config.toml"
     cfg.write_text(base.replace('timezone = "Europe/Stockholm"', 'timezone = "UTC"'))
     monkeypatch.setenv("CONFIG_PATH", str(cfg))
@@ -281,7 +262,7 @@ def test_air_tab_with_aqi_only_readings_renders_cleanly(app, tmp_path, monkeypat
     with collect.connect(path) as db:
         for days_back, aqi in ((1, 18), (0, 22)):
             t = now - days_back * 86400
-            collect.store(db, make_demo_db.VIN, "preCleaning",
+            collect.store(db, synthetic_db.VIN, "preCleaning",
                           {"timestamp": {"seconds": t}, "measuredAirQualityIndex": aqi, "measurementDate": {"seconds": t}})
         db.commit()
     monkeypatch.setattr(collect, "DB_PATH", path)
@@ -326,7 +307,7 @@ def test_report_trigger_generates_and_switches_to_regenerate(app, demo_db, monke
 
     def fake_llm(prompt, provider, model, api_key, base_url=None, http=None):
         calls.append(prompt)
-        return '{"score": 8, "reason": "Sharp summary."}' if "You grade" in prompt else "## Synthetic month\n- Smooth driving."
+        return "## Synthetic month\n- Smooth driving."
 
     monkeypatch.setattr(report, "call_llm", fake_llm)
     try:
@@ -334,14 +315,13 @@ def test_report_trigger_generates_and_switches_to_regenerate(app, demo_db, monke
         assert not at.exception
         next(b for b in at.button if b.label == "Generate report").click().run()
         assert not at.exception
-        assert len(calls) == 2
+        assert len(calls) == 1
         assert any("Synthetic month" in m.value for m in at.markdown)
         assert any("Generated monthly report" in s.value for s in at.success)
         assert [b for b in at.button if b.label == "Regenerate report"]
         with collect.connect(demo_db) as db:
             rows = report.list_reports(db, "month")
             assert len(rows) == 1
-            assert report.get(db, rows[0]["week"])["score"] == 8
     finally:
         _clear_reports(demo_db)
 
@@ -376,28 +356,11 @@ def test_report_trigger_failures_record_or_preserve(app, demo_db, monkeypatch):
         _clear_reports(demo_db)
 
 
-def test_report_trigger_keeps_report_when_grading_fails(app, demo_db, monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
-
-    def fake_llm(prompt, provider, model, api_key, base_url=None, http=None):
-        return "not json" if "You grade" in prompt else "## Ungraded month\n- Good run."
-
-    monkeypatch.setattr(report, "call_llm", fake_llm)
-    try:
-        at = unlock(app.run())
-        next(b for b in at.button if b.label == "Generate report").click().run()
-        assert not at.exception
-        assert any("Ungraded month" in m.value for m in at.markdown)
-        assert any("could not grade it" in w.value for w in at.warning)
-    finally:
-        _clear_reports(demo_db)
-
-
 def test_report_trigger_all_view_runs_due_reports(app, demo_db, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
 
     def fake_llm(prompt, provider, model, api_key, base_url=None, http=None):
-        return '{"score": 9, "reason": "Nice."}' if "You grade" in prompt else "## Due report\n- Solid."
+        return "## Due report\n- Solid."
 
     monkeypatch.setattr(report, "call_llm", fake_llm)
     try:

@@ -2,8 +2,6 @@
 
 Collect, store and understand your Polestar 2 usage: trips, charging, battery, cabin air and weekly, monthly, quarterly and yearly written summaries, in a small self-hosted dashboard.
 
-**[Live demo](https://polestar.lafabrique.ai/)**: the real dashboard on a synthetic car and made-up places, with the clock frozen.
-
 The [Polestar Data Portal API](api.json) only returns the **current state** of the car. It has no history and no trips. This app polls it, keeps every snapshot in SQLite, derives trips and charge sessions from those snapshots, and shows them in a Streamlit dashboard.
 
 <p align="center"><img src="docs/img/tour.gif" alt="Tour of the dashboard: Now, Report, Trips, Charging, Battery, Insights, Path" width="720"></p>
@@ -18,7 +16,7 @@ The [Polestar Data Portal API](api.json) only returns the **current state** of t
   <img src="docs/img/now-phone.png" alt="Now tab on a phone" width="16%">
 </p>
 
-<sub>Screenshots use a synthetic car and made-up places (see [`demo/`](demo/)); the sample report was generated from those synthetic figures.</sub>
+<sub>Screenshots use a synthetic car and made-up places; the sample report was generated from those synthetic figures.</sub>
 
 How it fits together. Both containers pull the pre-built multi-arch image (`ghcr.io/lalten/polestar-telemetry:latest`) and share one `/data` volume. Freshness alerts, daily gzipped backups and scheduled period reports run inside the collector; reports can also be triggered and scheduled from the admin-gated Report tab.
 
@@ -104,7 +102,7 @@ mise run app                        # dashboard on http://localhost:8501
 
 ## Roadmap
 
-1. Build the real month-to-month **Compare** view. A mock-up exists (`POLESTAR_MOCK=1`); it needs a few weeks of real history.
+1. Build the real month-to-month **Compare** view once a few weeks of real history exist.
 2. Import local history into the server database.
 3. Optional import of HV battery SoH and cell data from `request_rvdc` exports (the export files and UDS format are documented in [Data exports](docs/data-export.md)).
 4. Saved charge locations: the API endpoint exists but returns 404 for this car, so there is nothing to import yet.

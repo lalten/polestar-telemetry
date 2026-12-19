@@ -33,20 +33,3 @@ run = "uv run python -m polestar.report --generate"
 [tasks.test]
 description = "Run tests"
 run = "uv run pytest"
-
-# Public demo (demo/compose.yml): real dashboard on synthetic data with a frozen clock
-[tasks."demo:build"]
-description = "Build the demo image (synthetic database, frozen clock)"
-run = "docker build -f demo/Dockerfile -t polestar-demo ."
-
-[tasks."demo:up"]
-description = "Start the demo container (127.0.0.1:8599)"
-run = "docker compose -f demo/compose.yml up -d --build"
-
-[tasks."demo:down"]
-description = "Stop the demo container"
-run = "docker compose -f demo/compose.yml down"
-
-[tasks."demo:logs"]
-description = "Follow the demo logs"
-run = "docker compose -f demo/compose.yml logs -f"

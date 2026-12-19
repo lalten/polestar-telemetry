@@ -324,22 +324,6 @@ def test_http_error_and_empty_response_raise_without_leaking_key(db, monkeypatch
     assert not report.exists(db, "2026-W20")
 
 
-def test_grade_calls_provider_and_stores_score(db, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
-    report.store(db, "2026-W20", "## Good week\n- 30 km driven", {"driving": {"trips": 1}}, "anthropic/claude-sonnet-5-5")
-    calls = []
-
-    def handler(req):
-        calls.append(req)
-        return httpx.Response(200, json={"content": [{"type": "text", "text": '{"score": 8, "reason": "Sharp and accurate."}'}]})
-
-    score, reason = report.grade(db, "2026-W20", http=_mock_http(handler))
-    assert (score, reason) == (8, "Sharp and accurate.")
-    assert "## Good week" in json.loads(calls[0].content)["messages"][0]["content"]
-    got = report.get(db, "2026-W20")
-    assert got["score"] == 8 and got["score_note"] == "Sharp and accurate."
-
-
 def test_cli_check(monkeypatch, capsys):
     import sys
     monkeypatch.setattr(sys, "argv", ["report", "--check"])
@@ -350,18 +334,6 @@ def test_cli_check(monkeypatch, capsys):
     monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
     report.main()
     assert capsys.readouterr().out.strip() == "gemini/gemini-4-hydrogen"
-
-
-def test_parse_grade_reads_clamps_and_rejects():
-    assert report.parse_grade('{"score": 8, "reason": "Spots the  peak-rate habit."}') == (8, "Spots the peak-rate habit.")
-    assert report.parse_grade('Sure:\n{"score": 14, "reason": "x"}\nthanks')[0] == 10      # JSON inside prose, clamped
-    assert report.parse_grade('{"score": 0.4, "reason": "x"}')[0] == 1
-    for bad in ("", "no json here", '{"reason": "missing score"}', '{"score": "high"}'):
-        with pytest.raises((ValueError, KeyError)):
-            report.parse_grade(bad)
-    assert report.parse_grade('Sure:\n{"score": 7, "reason": "Nice } brace and { ok."}\nthanks') == (
-        7, "Nice } brace and { ok."
-    )
 
 
 def test_list_reports_ignores_invalid_period_ids(db):
@@ -413,36 +385,6 @@ def test_stats_main_initializes_empty_db(tmp_path, monkeypatch, capsys):
     assert out["period_id"] == "2026-W20" and out["driving"]["trips"] == 0
 
 
-def test_best_picks_the_highest_grade_with_data(db):
-    full = {"driving": {"trips": 3}, "charging": {"sessions": 1}}
-    empty = {"driving": {"trips": 0}, "charging": {"sessions": 0}}
-    for pid, st_ in (("2026-W18", full), ("2026-W19", full), ("2026-W20", full), ("2026-W21", empty)):
-        report.store(db, pid, "## x", st_, "anthropic/claude-sonnet-5-5")
-    assert report.best(db, "week") == {"week": "2026-W21", "score": None, "score_note": None}   # nothing graded: latest
-    report.store_grade(db, "2026-W18", 8, "Good")
-    report.store_grade(db, "2026-W19", 6, "Fine")
-    report.store_grade(db, "2026-W21", 10, "Empty but loud")                                   # fails the data gate
-    assert report.best(db, "week")["week"] == "2026-W18"
-    report.store_grade(db, "2026-W20", 8, "Also good")                                         # a tie goes to the newest
-    assert report.best(db, "week") == {"week": "2026-W20", "score": 8, "score_note": "Also good"}
-    assert report.best(db, "month") is None
-    assert report.ungraded(db) == []
-
-
-def test_old_databases_get_the_grade_columns(tmp_path):
-    import sqlite3
-    path = str(tmp_path / "old.db")
-    old = sqlite3.connect(path)
-    old.execute("CREATE TABLE reports (week TEXT PRIMARY KEY, created_at TEXT NOT NULL, model TEXT, "
-                "markdown TEXT NOT NULL, stats TEXT NOT NULL)")
-    old.execute("INSERT INTO reports VALUES ('2026-W20', 'x', 'sonnet', '## old', '{}')")
-    old.commit(); old.close()
-    d = connect(path)
-    assert {"score", "score_note"} <= {r[1] for r in d.execute("PRAGMA table_info(reports)")}
-    assert report.ungraded(d) == ["2026-W20"]
-    connect(path)                                                 # a second connect does not try to add them again
-
-
 def test_trip_crossing_period_cutoff_does_not_inflate_parked_drain(tmp_path):
     d = connect(str(tmp_path / "cross.db"))
     n = 0
@@ -482,30 +424,25 @@ def test_provider_status(monkeypatch):
     assert secret not in label
 
 
-def test_run_period_generates_and_grades_and_clears_failure(db, monkeypatch):
+def test_run_period_generates_and_clears_failure(db, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
     report.record_failure(db, "2026-W20", "old error")
-    replies = iter([
-        {"content": [{"type": "text", "text": "## Great week\n- 30 km driven"}]},
-        {"content": [{"type": "text", "text": '{"score": 9, "reason": "Clear and accurate."}'}]},
-    ])
     calls = []
 
     def handler(req):
         calls.append(req)
-        return httpx.Response(200, json=next(replies))
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "## Great week\n- 30 km driven"}]})
 
     res = report.run_period(db, "2026-W20", http=_mock_http(handler))
-    assert res == {"period": "2026-W20", "status": "generated", "grade": (9, "Clear and accurate."),
-                   "error": None, "grade_error": None, "preserved": False}
-    assert len(calls) == 2
+    assert res == {"period": "2026-W20", "status": "generated", "error": None, "preserved": False}
+    assert len(calls) == 1
     assert report.latest_failure(db) is None
     got = report.get(db, "2026-W20")
-    assert got["markdown"].startswith("## Great week") and got["score"] == 9
+    assert got["markdown"].startswith("## Great week")
 
     # Calling again without force skips with zero HTTP calls
     res_skip = report.run_period(db, "2026-W20", force=False, http=_mock_http(handler))
-    assert res_skip["status"] == "skipped" and res_skip["preserved"] is True and len(calls) == 2
+    assert res_skip["status"] == "skipped" and res_skip["preserved"] is True and len(calls) == 1
 
 
 def test_run_period_data_gate_skips_empty_period(db, monkeypatch):
@@ -528,33 +465,20 @@ def test_run_period_failures_preserve_existing_and_record_new(db, monkeypatch):
     assert report.latest_failure(db)["week"] == "2026-W20"
 
     report.store(db, "2026-W20", "## Original", {"driving": {"trips": 1}}, "openai/gpt-6.2-sol")
-    report.store_grade(db, "2026-W20", 8, "Solid.")
     res_regen = report.run_period(db, "2026-W20", force=True, http=bad)
     assert res_regen["status"] == "failed" and res_regen["preserved"] is True
     kept = report.get(db, "2026-W20")
-    assert kept["markdown"] == "## Original" and kept["score"] == 8
+    assert kept["markdown"] == "## Original"
 
 
-def test_run_period_keeps_report_when_grading_fails(db, monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
-    replies = iter([
-        httpx.Response(200, json={"choices": [{"message": {"content": "## Kept report"}}]}),
-        httpx.Response(200, json={"choices": [{"message": {"content": "not json"}}]}),
-    ])
-    res = report.run_period(db, "2026-W20", http=_mock_http(lambda req: next(replies)))
-    assert res["status"] == "generated" and res["grade"] is None and res["grade_error"]
-    assert report.get(db, "2026-W20")["markdown"] == "## Kept report"
-    assert report.latest_failure(db) is None
-
-
-def test_run_due_runs_due_grades_ungraded_and_continues_on_failure(db, monkeypatch):
+def test_run_due_runs_due_and_continues_on_failure(db, monkeypatch):
     with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
         report.run_due(db, now=dt.datetime(2026, 7, 2, 9))
     assert report.latest_failure(db) is None
 
     monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
     monkeypatch.setattr(report.time, "sleep", lambda _: None)
-    # Add data in W21 so two periods are due (W20 and W21); add an older stored ungraded report (W19).
+    # Add data in W21 so two periods are due (W20 and W21); add an older stored report (W19).
     n = 200
     n += 1; snap(db, n, "odometer", epoch(19, 7), odometerMeters=5_100_000)
     n += 1; snap(db, n, "odometer", epoch(19, 7, 20), odometerMeters=5_110_000)
@@ -566,8 +490,6 @@ def test_run_due_runs_due_grades_ungraded_and_continues_on_failure(db, monkeypat
     def handler(req):
         body = json.loads(req.content)
         prompt = body["messages"][0]["content"]
-        if "You grade" in prompt:
-            return httpx.Response(200, json={"choices": [{"message": {"content": '{"score": 7, "reason": "Ok."}'}}]})
         if '"period_id": "2026-W20"' in prompt:
             return httpx.Response(400, json={"error": {"message": "bad req"}})
         return httpx.Response(200, json={"choices": [{"message": {"content": "## Generated W21"}}]})
@@ -575,9 +497,6 @@ def test_run_due_runs_due_grades_ungraded_and_continues_on_failure(db, monkeypat
     out = report.run_due(db, now=dt.datetime(2026, 5, 27, 9), http=_mock_http(handler))
     by_id = {r["period"]: r["status"] for r in out["results"]}
     assert by_id == {"2026-W20": "failed", "2026-W21": "generated"}
-    assert out["graded"] == ["2026-W19"] and out["grade_errors"] == []
-    assert report.get(db, "2026-W19")["score"] == 7
-    assert report.get(db, "2026-W21")["score"] == 7
     assert report.latest_failure(db)["week"] == "2026-W20"
 
 
@@ -645,15 +564,12 @@ def test_maybe_run_scheduled_gates_runs_once_daily_and_notifies(db, monkeypatch)
     assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 18, 0, tzinfo=TZ), notify=notify) is None
     assert len(notes) == 1
 
-    # Next day with one key: generates due W20, grading fails (kept, NOT notified)
+    # Next day with one key: generates due W20
     monkeypatch.delenv("ANTHROPIC_API_KEY")
-    replies = iter([
-        httpx.Response(200, json={"choices": [{"message": {"content": "## Scheduled W20"}}]}),
-        httpx.Response(200, json={"choices": [{"message": {"content": "not json"}}]}),
-    ])
+    http = _mock_http(lambda req: httpx.Response(200, json={"choices": [{"message": {"content": "## Scheduled W20"}}]}))
     out = report.maybe_run_scheduled(
         db, config.load(), now=dt.datetime(2026, 5, 21, 8, 15, tzinfo=TZ),
-        notify=notify, http=_mock_http(lambda req: next(replies)),
+        notify=notify, http=http,
     )
     assert out["results"][0]["period"] == "2026-W20" and out["results"][0]["status"] == "generated"
     assert report.get(db, "2026-W20")["markdown"] == "## Scheduled W20"

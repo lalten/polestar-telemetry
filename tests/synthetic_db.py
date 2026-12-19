@@ -1,6 +1,6 @@
-"""Build a synthetic telemetry database for screenshots and demos (no real data, made-up places).
+"""Build a synthetic telemetry database for tests and local preview (no real data, made-up places).
 
-    uv run python demo/make_demo_db.py data/demo.db          # then: DB_PATH=data/demo.db CONFIG_PATH=demo/config.toml mise run app
+    uv run python tests/synthetic_db.py data/demo.db          # then: DB_PATH=data/demo.db CONFIG_PATH=tests/synthetic_config.toml mise run app
 
 The last event is a charging session in progress at the office car park, ending a few minutes before now."""
 import datetime as dt
@@ -174,7 +174,7 @@ def sample_report(w):
     if b["soc_min_pct"] is not None:
         bullets.append(f"The battery stayed between **{b['soc_min_pct']:.0f} % and {b['soc_max_pct']:.0f} %**, the range it is happiest in.")
     return (f"## {d['km']:.0f} km of calm commuting, charged cheaply\n\n" + "\n".join(f"- {x}" for x in bullets)
-            + "\n\nWorth watching: nothing alarming. This is a sample report with made-up figures, written by hand for the demo.")
+            + "\n\nWorth watching: nothing alarming. This is a sample report with made-up figures, written by hand for synthetic data.")
 
 
 def add_reports(db, now):
@@ -188,7 +188,7 @@ def add_reports(db, now):
 
 
 def main():
-    os.environ.setdefault("CONFIG_PATH", str(Path(__file__).with_name("config.toml")))   # the sample report needs the demo tariffs
+    os.environ.setdefault("CONFIG_PATH", str(Path(__file__).with_name("synthetic_config.toml")))   # the sample report needs the synthetic tariffs
     path = sys.argv[1] if len(sys.argv) > 1 else "data/demo.db"
     Path(path).unlink(missing_ok=True)
     db = connect(path)

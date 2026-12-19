@@ -44,22 +44,6 @@ JSON:
 ADJ = {"week": "weekly", "month": "monthly", "quarter": "quarterly", "year": "yearly"}
 TREND = " Use by_month to point out the trend across the months."
 
-JUDGE_PROMPT = """You grade a short %(adj)s report written for the owner of a Polestar 2 from the JSON summary below. \
-Score it from 1 to 10 for how much it is worth reading, weighing equally:
-- insight: it points out something useful or non-obvious (a cost lever, an anomaly, a habit worth changing);
-- trend: it compares with the previous %(unit)s, or across months when by_month is given;
-- fun: a strong headline, some wit, no filler.
-Any figure that the JSON does not support, directly or by simple arithmetic, caps the score at 3.
-
-Answer with JSON only, no other text: {"score": <integer 1-10>, "reason": "<one sentence, at most 25 words>"}
-
-REPORT:
-%(markdown)s
-
-JSON:
-%(json)s
-"""
-
 ANTHROPIC_VERSION = "2023-06-01"
 RUN_LOCK = threading.Lock()
 PROVIDERS = {
@@ -103,51 +87,8 @@ def build_prompt(period_stats):
 
 
 def has_data(period_stats):
-    """The data gate: a period with no trips and no charge sessions gets no report and is never the best."""
+    """The data gate: a period with no trips and no charge sessions gets no report."""
     return bool((period_stats.get("driving") or {}).get("trips") or (period_stats.get("charging") or {}).get("sessions"))
-
-
-def judge_prompt(db, pid):
-    r = get(db, pid)
-    st_ = json.loads(r["stats"])
-    kind = stats.kind_of(pid)
-    return JUDGE_PROMPT % {"adj": ADJ[kind], "unit": kind, "markdown": r["markdown"], "json": json.dumps(st_, indent=2)}
-
-
-def parse_grade(text):
-    """(score 1-10, reason) from the judge's answer; raises ValueError when it holds no usable grade."""
-    s, dec = text or "", json.JSONDecoder()
-    idx = s.find("{")
-    while idx != -1:
-        try:
-            g, _ = dec.raw_decode(s, idx)
-            score = max(1, min(10, int(round(float(g["score"])))))
-            return score, " ".join(str(g.get("reason", "")).split())[:200]
-        except json.JSONDecodeError:
-            idx = s.find("{", idx + 1)
-    raise ValueError("no JSON object in the answer")
-
-
-def store_grade(db, pid, score, reason):
-    db.execute("UPDATE reports SET score = ?, score_note = ? WHERE week = ?", (score, reason, pid))
-    db.commit()
-
-
-def ungraded(db):
-    return [r[0] for r in db.execute("SELECT week FROM reports WHERE score IS NULL ORDER BY week")]
-
-
-def best(db, kind):
-    """The best report of `kind` as {week, score, score_note}: the highest grade among reports that pass the data gate,
-    the newest on a tie. Without any grade, the latest report with score None. None when there is no report."""
-    reports = list_reports(db, kind)
-    if not reports:
-        return None
-    rows = {w: (sc, note, st_) for w, sc, note, st_ in db.execute("SELECT week, score, score_note, stats FROM reports")}
-    graded = [r for r in reports if rows[r["week"]][0] is not None and has_data(json.loads(rows[r["week"]][2]))]
-    pick = max(graded, key=lambda r: rows[r["week"]][0]) if graded else reports[0]   # reports are newest first: max keeps the first
-    return {"week": pick["week"], "score": rows[pick["week"]][0] if graded else None,
-            "score_note": rows[pick["week"]][1] if graded else None}
 
 
 def exists(db, week):
@@ -226,9 +167,9 @@ def due(db, now):
 
 
 def get(db, week):
-    row = db.execute("SELECT week, created_at, model, markdown, stats, score, score_note FROM reports WHERE week = ?",
+    row = db.execute("SELECT week, created_at, model, markdown, stats FROM reports WHERE week = ?",
                      (week,)).fetchone()
-    return dict(zip(("week", "created_at", "model", "markdown", "stats", "score", "score_note"), row)) if row else None
+    return dict(zip(("week", "created_at", "model", "markdown", "stats"), row)) if row else None
 
 
 def _api_key(provider):
@@ -381,15 +322,6 @@ def generate(db, pid, model=None, force=False, provider=None, base_url=None, htt
     return markdown
 
 
-def grade(db, pid, model=None, provider=None, base_url=None, http=None):
-    """Grade the stored report for period `pid` via the configured API provider. Returns (score, reason)."""
-    prov, mod, api_key, url = resolve_provider(provider, model, base_url)
-    answer = call_llm(judge_prompt(db, pid), prov, mod, api_key, base_url=url, http=http)
-    score, reason = parse_grade(answer)
-    store_grade(db, pid, score, reason)
-    return score, reason
-
-
 def has_api_key():
     """True if at least one LLM provider API key is set in the environment or `.env`."""
     load_dotenv()
@@ -447,8 +379,7 @@ def maybe_run_scheduled(db, cfg=None, now=None, notify=None, http=None):
     """Run due reports at most once per local day at or after the scheduled time.
 
     Silently skips when reports are disabled, scheduling is off, or no LLM API key is set.
-    Notifies (never with database data) on provider or generation errors; grading failures
-    keep the report and are logged without notifying."""
+    Notifies (never with database data) on provider or generation errors."""
     cfg = cfg if cfg is not None else config.load()
     if not cfg["report"]["enabled"]:
         return None
@@ -469,16 +400,11 @@ def maybe_run_scheduled(db, cfg=None, now=None, notify=None, http=None):
     except RuntimeError as e:
         if notify:
             notify("Polestar report failed", str(e))
-        return {"results": [], "graded": [], "grade_errors": [], "error": str(e)}
+        return {"results": [], "error": str(e)}
     out = run_due(db, now=now, http=http)
     for r in out["results"]:
         if r["status"] == "failed" and notify:
             notify("Polestar report failed", f"{r['period']}: {r['error']}")
-    for pid, err in out["grade_errors"]:
-        print(f"warning: could not grade {pid}: {err}", file=sys.stderr, flush=True)
-    for r in out["results"]:
-        if r["grade_error"]:
-            print(f"warning: could not grade {r['period']}: {r['grade_error']}", file=sys.stderr, flush=True)
     return out
 
 
@@ -492,53 +418,34 @@ def provider_status(cfg=None):
 
 
 def run_period(db, pid, model=None, force=False, provider=None, base_url=None, http=None):
-    """Generate and grade period `pid`, enforcing the data gate and preserving existing reports on failure."""
+    """Generate period `pid`, enforcing the data gate and preserving existing reports on failure."""
     stats.kind_of(pid)
     had_existing = exists(db, pid)
     if had_existing and not force:
-        return {"period": pid, "status": "skipped", "grade": None, "error": None, "grade_error": None, "preserved": True}
+        return {"period": pid, "status": "skipped", "error": None, "preserved": True}
     period_stats = stats.summary(db, pid)
     if not has_data(period_stats):
-        return {"period": pid, "status": "no_data", "grade": None,
+        return {"period": pid, "status": "no_data",
                 "error": f"No trips or charge sessions in {stats.label(pid)}.",
-                "grade_error": None, "preserved": had_existing}
+                "preserved": had_existing}
     try:
         prov, mod, api_key, url = resolve_provider(provider, model, base_url)
         markdown = call_llm(build_prompt(period_stats), prov, mod, api_key, base_url=url, http=http)
         store(db, pid, markdown, period_stats, f"{prov}/{mod}")
     except RuntimeError as e:
         record_failure(db, pid, str(e))
-        return {"period": pid, "status": "failed", "grade": None, "error": str(e),
-                "grade_error": None, "preserved": had_existing}
-    sc = None
-    grade_error = None
-    try:
-        sc = grade(db, pid, model=model, provider=provider, base_url=base_url, http=http)
-    except (RuntimeError, ValueError, KeyError, TypeError) as e:
-        grade_error = str(e)
-    return {"period": pid, "status": "generated", "grade": sc, "error": None,
-            "grade_error": grade_error, "preserved": had_existing}
+        return {"period": pid, "status": "failed", "error": str(e), "preserved": had_existing}
+    return {"period": pid, "status": "generated", "error": None, "preserved": had_existing}
 
 
 def run_due(db, now=None, model=None, provider=None, base_url=None, http=None):
-    """Generate and grade all due periods, then grade any remaining ungraded reports."""
+    """Generate all due periods."""
     resolve_provider(provider, model, base_url)
     now = now or _now()
     results = []
     for pid in due(db, now):
         results.append(run_period(db, pid, model=model, force=False, provider=provider, base_url=base_url, http=http))
-    ran = {r["period"] for r in results}
-    graded = []
-    grade_errors = []
-    for pid in ungraded(db):
-        if pid in ran:
-            continue
-        try:
-            grade(db, pid, model=model, provider=provider, base_url=base_url, http=http)
-            graded.append(pid)
-        except (RuntimeError, ValueError, KeyError, TypeError) as e:
-            grade_errors.append((pid, str(e)))
-    return {"results": results, "graded": graded, "grade_errors": grade_errors}
+    return {"results": results}
 
 
 def _now():
@@ -556,10 +463,6 @@ def main():
     g.add_argument("--week-id", action="store_true", help="print the last full ISO week id")
     g.add_argument("--due", action="store_true", help="print the ids of the last full week, month, quarter and year "
                                                       "that have no report yet, one per line")
-    g.add_argument("--ungraded", action="store_true", help="print the ids of stored reports that have no grade yet")
-    g.add_argument("--judge-prompt", metavar="ID", help="print the grading prompt for period ID's stored report")
-    g.add_argument("--grade", metavar="ID", help="grade period ID's stored report via the configured provider API")
-    g.add_argument("--store-grade", metavar="ID", help="store the judge's JSON answer read from stdin as period ID's grade")
     g.add_argument("--exists", metavar="ID", help="exit 0 if a report for period ID is stored, else 1")
     g.add_argument("--prompt", metavar="ID", help="print the prompt (stats included) for period ID")
     g.add_argument("--store", metavar="ID", help="store markdown read from stdin as period ID's report")
@@ -585,23 +488,6 @@ def main():
         print(_default_week())
     elif args.due:
         print("\n".join(due(db, _now())))
-    elif args.ungraded:
-        print("\n".join(ungraded(db)))
-    elif args.judge_prompt:
-        print(judge_prompt(db, args.judge_prompt))
-    elif args.grade:
-        try:
-            score, _ = grade(db, args.grade, args.model, args.provider)
-        except (RuntimeError, ValueError, KeyError, TypeError) as e:
-            sys.exit(f"unusable grade: {e}")
-        print(f"graded {args.grade}: {score}/10")
-    elif args.store_grade:
-        try:
-            score, reason = parse_grade(sys.stdin.read())
-        except (ValueError, KeyError, TypeError) as e:
-            sys.exit(f"unusable grade: {e}")
-        store_grade(db, args.store_grade, score, reason)
-        print(f"graded {args.store_grade}: {score}/10")
     elif args.exists:
         sys.exit(0 if exists(db, args.exists) else 1)
     elif args.prompt:

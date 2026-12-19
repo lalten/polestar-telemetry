@@ -1,4 +1,4 @@
-# Synthetic demo configuration (made-up places and prices) used by demo/make_demo_db.py and demo/capture.py.
+# Synthetic configuration (made-up places and prices) used by tests/synthetic_db.py and tests/test_app.py.
 timezone = "Europe/Stockholm"
 
 [report]
