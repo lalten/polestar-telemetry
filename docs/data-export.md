@@ -93,7 +93,7 @@ The `.csv` (UTF-8 with BOM, quoted fields) and `.xlsx` (single sheet `Trips`, no
 
 ### Alternatives for route tracks and automated telemetry
 
-- **Car Stats Viewer** ([Ixam97/CarStatsViewer](https://github.com/Ixam97/CarStatsViewer), open-source AAOS app): reads live Wh-level energy, instantaneous power, speed, SoC, and GPS (`lat`/`lon`/`alt`) directly in the car and pushes JSON over an **HTTPS webhook** (time, distance, or drive-state triggers, with optional Basic Auth). The cleanest self-hosted path for real road polylines and measured trip energy without manual exports. Check the Play Edition vs. Legacy/test-track build limitations for your AAOS version.
+- **Car Stats Viewer** ([Ixam97/CarStatsViewer](https://github.com/Ixam97/CarStatsViewer), open-source AAOS app): reads live Wh-level energy, instantaneous power, speed, SoC, and GPS (`lat`/`lon`/`alt`) directly in the car and pushes JSON over an **HTTPS webhook** with Basic Auth: live readings every 5 s, drive points about every 100 m, or both, plus each finished charging session with its charge curve. **Supported:** the optional `webhook` service stores these ([setup](deployment.md#car-stats-viewer-webhook-optional), [stored fields](database.md#snapshot-domains)), though the dashboard doesn't show them yet. The cleanest self-hosted path to real road polylines and measured trip energy without manual exports. Check the Play Edition vs. Legacy/test-track build limitations for your AAOS version.
 - **ABRP (native AAOS app):** logs live GPS, elevation, and SoC via Iternio telemetry (cloud-hosted rather than self-hosted).
 - **Google Maps Timeline:** records road traces independently of the car, with no vehicle energy or battery data.
 
