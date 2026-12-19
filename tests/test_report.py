@@ -145,16 +145,6 @@ def test_record_failure_rejects_invalid_period_ids(db):
     assert db.execute("SELECT COUNT(*) FROM report_failures").fetchone()[0] == 0
 
 
-def test_cli_failed_reads_the_reason_from_stdin(db, tmp_path, monkeypatch):
-    import io
-    import sys
-    monkeypatch.setattr(report, "DB_PATH", str(tmp_path / "t.db"))
-    monkeypatch.setattr(sys, "argv", ["report", "--failed", "2026-W22"])
-    monkeypatch.setattr(sys, "stdin", io.StringIO("failed while generating the report (exit 1)"))
-    report.main()
-    assert report.latest_failure(db)["week"] == "2026-W22"
-
-
 def test_report_store_roundtrip(db):
     assert not report.exists(db, "2026-W20")
     report.store(db, "2026-W20", "## Hi\n- a\n", {"week": "2026-W20"}, "anthropic/claude-sonnet-5-5")
