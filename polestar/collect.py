@@ -118,13 +118,15 @@ def event_ts(data):
     return time.time()
 
 
-def store(db, vin, domain, data):
-    """Insert a snapshot; returns True if it was new."""
+def store(db, vin, domain, data, event_id=None, ts=None):
+    """Insert a snapshot; returns True if it was new. `event_id` and `ts` default to the Polestar fields."""
     # without an event id, dedupe on the content: a time-based id would insert the same payload on every poll
-    event_id = data.get("metaEventId") or hashlib.sha1(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    event_id = (
+        event_id or data.get("metaEventId") or hashlib.sha1(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    )
     cur = db.execute(
         "INSERT OR IGNORE INTO snapshots VALUES (?,?,?,?,?,?)",
-        (vin, domain, event_id, event_ts(data), data.get("metaReceivedAt"), json.dumps(data)),
+        (vin, domain, event_id, event_ts(data) if ts is None else ts, data.get("metaReceivedAt"), json.dumps(data)),
     )
     return cur.rowcount == 1
 

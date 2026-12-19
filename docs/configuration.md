@@ -22,7 +22,7 @@ Every application setting can be configured in **both** environment variables (o
 | `[polestar] secret` | `POLESTAR_SECRET` | `str` | unset | Portal **Client secret** (recommended in `.env`) |
 | `[polestar] account_id` | `POLESTAR_ACCOUNT_ID` | `str` | `app_id` | Portal **Account ID**, sent as `x-client-id` |
 | `[polestar] m2m_endpoint` | `POLESTAR_M2M_ENDPOINT` | `str` | EU Data Portal token URL | May end in `/token` |
-| `[polestar] vin` | `POLESTAR_VIN` | `str` | unset | Pick one car when the account has more than one; skips `/v1/vehicles` |
+| `[polestar] vin` | `POLESTAR_VIN` | `str` | unset | Pick one car when the account has more than one; skips `/v1/vehicles`. Needed by the Car Stats Viewer webhook until the collector has stored a car |
 | `[poll] interval` | `POLL_INTERVAL` | `int` | `300` | Seconds when idle or AC charging (`--interval` wins) |
 | `[poll] interval_active` | `POLL_INTERVAL_ACTIVE` | `int` | `60` | Seconds while driving or DC charging (`--interval-active` wins) |
 | `[service] warn_days` | `SERVICE_WARN_DAYS` | `int` | `30` | Service-due warning threshold (days) |
@@ -39,6 +39,8 @@ Every application setting can be configured in **both** environment variables (o
 | `[auth] client_id` | `AUTH_CLIENT_ID` | `str` | unset | OIDC client ID |
 | `[auth] client_secret` | `AUTH_CLIENT_SECRET` | `str` | unset | OIDC client secret (recommended in `.env`) |
 | `[auth] server_metadata_url` | `AUTH_SERVER_METADATA_URL` | `str` | unset | `https://<idp>/.well-known/openid-configuration` |
+| `[carstatsviewer] username` | `CARSTATSVIEWER_USERNAME` | `str` | unset | Car Stats Viewer webhook Basic Auth user; the webhook answers 503 until both are set |
+| `[carstatsviewer] password` | `CARSTATSVIEWER_PASSWORD` | `str` | unset | Car Stats Viewer webhook Basic Auth password (recommended in `.env`) |
 | `[co2] g_per_kwh` | `CO2_G_PER_KWH` | `float` | unset | Grid carbon intensity; enables CO2 figures in Insights |
 | `[air] good` | `AIR_GOOD` | `int \| float` | `5` | PM2.5 "Good" upper limit (assumed µg/m³, WHO 2021) |
 | `[air] moderate` | `AIR_MODERATE` | `int \| float` | `15` | PM2.5 "Moderate" upper limit (assumed µg/m³, WHO 2021) |
@@ -58,6 +60,7 @@ Every application setting can be configured in **both** environment variables (o
 - `CONFIG_PATH` — path to `config.toml` (default `config.toml`; `/data/config.toml` in Docker).
 - `BIND_ADDR` — dashboard bind address (default `127.0.0.1`).
 - `PORT` — host port for the dashboard (default `8501`).
+- `WEBHOOK_PORT` — host port for the Car Stats Viewer webhook (default `8502`).
 - `DATA_DIR` — Docker volume name or host directory mounted at `/data` (default `telemetry`).
 - `PUID`, `PGID` — container user/group IDs (default `10001`).
 

@@ -70,7 +70,7 @@ Dotted lines are conventions kept by the code, not foreign keys: SQLite is not a
 
 | Table | Written by | Holds |
 |---|---|---|
-| `snapshots` | collector (`collect.store`) | One row per telemetry event, the payload untouched. Deduplicated on `(vin, domain, event_id)`, so a poll that sees nothing new inserts nothing. Indexed on `(vin, domain, ts)`. |
+| `snapshots` | collector (`collect.store`), Car Stats Viewer webhook (`webhook.ingest`) | One row per telemetry event, the payload untouched. Deduplicated on `(vin, domain, event_id)`, so a poll that sees nothing new inserts nothing. Indexed on `(vin, domain, ts)`. |
 | `poll_status` | collector (`collect_once`) | A single row: the time of the last poll that fetched data. Liveness comes from this, not from the newest event, because a parked car sends nothing for hours. |
 | `reports` | collector scheduler or dashboard, behind OIDC admin access (`report.store`) | The period summaries, one per period id (`week` column: `2026-W47`, `2026-11`, `2026-Q4` or `2026`), and the aggregates each was written from. No VIN or coordinates. |
 | `report_failures` | collector scheduler or dashboard (`report.record_failure`) | A period whose report could not be written; shown as a warning on the Report tab until that period has a report. |
@@ -87,6 +87,16 @@ Dotted lines are conventions kept by the code, not foreign keys: SQLite is not a
 - **Telemetry:** `battery`, `odometer`, `location`, `availability` (usage mode), `exterior`, `health`, `parkingClimatization`, `preCleaning` (cabin air).
 - **Charging:** `targetSoc`, `ampLimit`, `globalChargeTimer`, `parkingClimateTimer`, plus `chargeLocations` and `isAtChargeLocation`, which return 404 for this car and so store nothing.
 
+The optional [Car Stats Viewer webhook](deployment.md#car-stats-viewer-webhook-optional) adds three more, stored under `POLESTAR_VIN`, or else the first stored VIN, because the app sends none. Times are epoch milliseconds in UTC; nothing on the dashboard reads them yet.
+
+| Domain | One row per | `event_id` | Units |
+|---|---|---|---|
+| `carStatsViewer` | real-time sample (every 5 s by default, while the infotainment is on) | `timestamp` | `speed` m/s, `power` mW (negative = charging), `batteryLevel` Wh, `stateOfCharge` 0–1, `ambientTemperature` °C |
+| `carStatsViewerPoint` | driving point, about every 100 m (`point_marker_type` 1 = drive start, 2 = drive end) | `driving_point_epoch_time` | `energy_delta` Wh, `distance_delta` m, `alt` m |
+| `carStatsViewerCharge` | charging session with all its `chargingPoints` | `start_epoch_time-end_epoch_time` | `charged_energy` Wh, `chargeTime` ms, `power` mW |
+
+A charging session that Car Stats Viewer merges with one less than 5 minutes later is resent with the same `start_epoch_time` and a later end, so read the row with the latest `end_epoch_time` per start. Car Stats Viewer only records while the infotainment is on, so its charging sums are lower bounds. `lat`/`lon`/`alt` are missing when location sharing is off in the app. The `abrpPackage` debug field is dropped before storing because it holds the ABRP token and API key.
+
 `derive.load(db, domain)` turns one domain's payloads into a DataFrame (nested keys flattened, `time` in UTC), which every derived view starts from.
 
 ## Keys that outlive the data
@@ -96,4 +106,4 @@ Dotted lines are conventions kept by the code, not foreign keys: SQLite is not a
 
 ## Privacy
 
-`snapshots` holds the VIN and, in `location` payloads, real positions. `place_labels.seed` holds rounded coordinates. Treat the file and its backups (`~/polestar-backups`) as personal data: never commit them, and see [Deployment](deployment.md#backups) for the nightly copies.
+`snapshots` holds the VIN and real positions: parked positions in `location` payloads and, with location sharing on in Car Stats Viewer, a full route (a position every 5 s and at every driving point) in the `carStatsViewer*` rows. `place_labels.seed` holds rounded coordinates. Treat the file and its backups (`~/polestar-backups`) as personal data: never commit them, and see [Deployment](deployment.md#backups) for the nightly copies.

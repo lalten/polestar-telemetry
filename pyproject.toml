@@ -10,6 +10,8 @@ dependencies = [
     "streamlit[auth]",
     "pandas",
     "plotly",
+    "starlette",  # webhook; already installed with streamlit
+    "uvicorn",
 ]
 
 [dependency-groups]

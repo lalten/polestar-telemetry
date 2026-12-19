@@ -77,5 +77,26 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  # Optional Car Stats Viewer webhook receiver (docs/deployment.md): docker compose --profile carstatsviewer up -d
+  webhook:
+    image: ghcr.io/lalten/polestar-telemetry:latest
+    profiles: ["carstatsviewer"]
+    command: ["python", "-m", "polestar.webhook", "--host", "0.0.0.0"]
+    user: "${PUID:-10001}:${PGID:-10001}"
+    environment:  # internet-facing: only what it needs, no Polestar or LLM credentials
+      POLESTAR_VIN: ${POLESTAR_VIN:-}
+      CARSTATSVIEWER_USERNAME: ${CARSTATSVIEWER_USERNAME:-}
+      CARSTATSVIEWER_PASSWORD: ${CARSTATSVIEWER_PASSWORD:-}
+    volumes:
+      - ${DATA_DIR:-telemetry}:/data
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${WEBHOOK_PORT:-8502}:8502"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8502/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
 volumes:
   telemetry:
