@@ -46,13 +46,16 @@ jobs:
           tags: polestar-telemetry:ci
           cache-from: type=gha
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=min,ignore-error=true' || '' }}
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
-      - run: uv sync --frozen
       - name: Run Docker Compose E2E tests
-        run: uv run pytest -m e2e -n 0 -v
+        run: |
+          docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml \
+            up --abort-on-container-exit --exit-code-from e2e
+      - name: Dump Compose logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml logs --no-color
+      - name: Tear down Compose stack
+        if: always()
+        run: docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml down -v --remove-orphans
 
   publish:
     needs: [test, lint, image]
