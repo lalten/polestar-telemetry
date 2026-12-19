@@ -19,6 +19,7 @@ T1 = T0 + 900
 
 OIDC_KEY = RSAKey.generate_key(2048, parameters={"kid": "e2e", "use": "sig", "alg": "RS256"})
 OIDC_CLIENT_ID = "e2e-client"
+OIDC_REDIRECT_URI = "http://app:8501/oauth2callback"
 OIDC_USER = "admin@example.com"
 OIDC_CODES = {}
 
@@ -124,18 +125,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"keys": [OIDC_KEY.as_dict(private=False)]})
         if path == "/oidc/authorize":
             qs = parse_qs(parsed.query)
-            redirect_uri = qs.get("redirect_uri", [""])[0]
+            if qs.get("redirect_uri", [""])[0] != OIDC_REDIRECT_URI:
+                return self._send(400, {"error": "invalid_redirect_uri"})
             state = qs.get("state", [""])[0]
             nonce = qs.get("nonce", [""])[0]
             code = secrets.token_urlsafe(16)
             with LOCK:
                 OIDC_CODES[code] = {"email": OIDC_USER, "nonce": nonce}
-            sep = "&" if "?" in redirect_uri else "?"
             params = {"code": code}
             if state:
                 params["state"] = state
             self.send_response(302)
-            self.send_header("Location", f"{redirect_uri}{sep}{urlencode(params)}")
+            self.send_header("Location", f"{OIDC_REDIRECT_URI}?{urlencode(params)}")
             self.end_headers()
             return
 
