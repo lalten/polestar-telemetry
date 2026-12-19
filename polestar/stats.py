@@ -88,6 +88,18 @@ def label(pid):
     return f"{pid[-2:]} {pid[:4]}" if kind == "quarter" else pid
 
 
+def periods_with_data(trips, sessions, kind, tz):
+    """Ids of periods of `kind` that have at least one trip or charge session, newest first."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown period kind: {kind!r}")
+    ids = set()
+    for df in (trips, sessions):
+        if not df.empty:
+            for ts in _local(df, "start", tz):
+                ids.add(period_id(kind, ts.date()))
+    return sorted(ids, key=lambda pid: bounds(pid)[1], reverse=True)
+
+
 def _local(df, col, tz):
     return df[col].dt.tz_convert(tz)
 

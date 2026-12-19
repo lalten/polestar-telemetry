@@ -172,10 +172,9 @@ else:
     battery_v = battery
 
 all_trips = derive.trips(odometer, battery, availability=data["availability"], battery_kwh=battery_kwh())
-sessions = derive.charge_sessions(battery, battery_kwh())
+all_sessions = derive.charge_sessions(battery, battery_kwh())
 trip_table = all_trips[all_trips["start"] >= cutoff] if period_days and not all_trips.empty else all_trips
-if period_days and not sessions.empty:
-    sessions = sessions[sessions["start"] >= cutoff]
+sessions = all_sessions[all_sessions["start"] >= cutoff] if period_days and not all_sessions.empty else all_sessions
 sessions = derive.price_sessions(sessions, location, config.load(), battery, manual=manual_costs(), locations=manual_locations())
 
 MOCK = os.environ.get("POLESTAR_MOCK") == "1"   # design mock-up on synthetic data, never on the server
@@ -210,40 +209,198 @@ def show_report(rdb, pid, heading=None):
         st.json(json.loads(r["stats"]), expanded=1)
 
 
+def _due_notice(out):
+    gen = [r for r in out["results"] if r["status"] == "generated"]
+    failed = [r for r in out["results"] if r["status"] == "failed"]
+    grade_errs = [r["period"] for r in gen if r["grade_error"]] + [p for p, _ in out["grade_errors"]]
+    graded = out["graded"]
+    parts = []
+    if gen:
+        parts.append("Generated " + ", ".join(stats.label(r["period"]) for r in gen))
+    if graded:
+        parts.append("Graded " + ", ".join(stats.label(p) for p in graded))
+    if failed:
+        parts.append("Failed " + ", ".join(f"{stats.label(r['period'])} ({r['error']})" for r in failed))
+    if grade_errs:
+        parts.append("Could not grade " + ", ".join(stats.label(p) for p in grade_errs))
+    msg = ". ".join(parts) + "." if parts else "Nothing was due or ungraded."
+    if failed and not gen and not graded:
+        return "error", msg
+    if failed or grade_errs:
+        return "warning", msg
+    return "success", msg
+
+
+def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now_local, expanded=None):
+    if expanded is None:
+        expanded = not reports and admin.configured()
+    with st.expander("Generate report", expanded=expanded):
+        if not admin.configured():
+            st.caption(":material/lock: Report generation from the dashboard is off. Set `ADMIN_PASSWORD` in `.env` and restart to enable it.")
+            return
+        if not admin.unlocked(st.session_state):
+            with st.form("admin_unlock_report", clear_on_submit=True, border=False):
+                pw = st.text_input("Admin password", type="password", key="admin_pw_report", max_chars=admin.MAX_PASSWORD_BYTES)
+                if st.form_submit_button("Unlock"):
+                    problem = admin.unlock(st.session_state, pw)
+                    if problem:
+                        st.error(problem)
+                    else:
+                        st.rerun()
+            return
+        model_label, provider_err = report.provider_status(config.load())
+        if provider_err:
+            st.caption(f":material/key_off: {provider_err}. In Docker Compose, pass the API key to the `app` service and restart.")
+        elif kind is None:
+            due_ids = report.due(rdb, now_local)
+            ungraded_ids = report.ungraded(rdb)
+            c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
+            if due_ids:
+                c1.caption("Due: " + ", ".join(stats.label(p) for p in due_ids))
+            elif ungraded_ids:
+                c1.caption("Ungraded: " + ", ".join(stats.label(p) for p in ungraded_ids))
+            else:
+                c1.caption("All ended periods with data already have reports.")
+            btn_label = "Run due reports" if due_ids else "Grade ungraded reports"
+            if c2.button(btn_label, key="report_gen_all", width="stretch", disabled=not (due_ids or ungraded_ids)) and admin.unlocked(st.session_state):
+                if not report.RUN_LOCK.acquire(blocking=False):
+                    st.info("A report is already being generated. Wait a moment and reload.", icon=":material/hourglass_top:")
+                else:
+                    try:
+                        with st.spinner("Generating due reports…"):
+                            out = report.run_due(rdb, now=now_local)
+                    except RuntimeError as e:
+                        st.error(str(e), icon=":material/error:")
+                    else:
+                        st.session_state["report_notice"] = _due_notice(out)
+                        st.rerun()
+                    finally:
+                        report.RUN_LOCK.release()
+            st.caption(f"Uses `{model_label}`. Pick 7 days, 30 days, 90 days or 1 year above to generate or regenerate a specific period.")
+        else:
+            avail_periods = stats.periods_with_data(all_trips, all_sessions, kind, LOCAL_TZ)
+            if not avail_periods:
+                st.caption(f"No trips or charge sessions yet to write a {ADJ[kind]} report from.")
+            else:
+                existing = {r["week"] for r in reports}
+                today = now_local.date()
+                in_progress = {p for p in avail_periods if stats.bounds(p)[2] > today}
+                if failure and failure["week"] in avail_periods:
+                    default_idx = avail_periods.index(failure["week"])
+                else:
+                    ended_missing = [p for p in avail_periods if p not in in_progress and p not in existing]
+                    ended = [p for p in avail_periods if p not in in_progress]
+                    pick_default = ended_missing[0] if ended_missing else (ended[0] if ended else avail_periods[0])
+                    default_idx = avail_periods.index(pick_default)
+
+                def fmt_period(p):
+                    tags = []
+                    if p in in_progress:
+                        tags.append("in progress")
+                    if p in existing:
+                        tags.append("exists")
+                    return f"{stats.label(p)} ({', '.join(tags)})" if tags else stats.label(p)
+
+                c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
+                target = c1.selectbox("Period", avail_periods, index=default_idx, format_func=fmt_period,
+                                      key=f"report_gen_pick_{kind}")
+                is_regen = target in existing
+                btn_label = "Regenerate report" if is_regen else "Generate report"
+                if c2.button(btn_label, key=f"report_gen_{kind}", width="stretch") and admin.unlocked(st.session_state):
+                    if not report.RUN_LOCK.acquire(blocking=False):
+                        st.info("A report is already being generated. Wait a moment and reload.", icon=":material/hourglass_top:")
+                    else:
+                        try:
+                            with st.spinner(f"Generating {ADJ[kind]} report for {stats.label(target)}…"):
+                                res = report.run_period(rdb, target, force=is_regen)
+                        finally:
+                            report.RUN_LOCK.release()
+                        if res["status"] == "generated":
+                            st.session_state[f"report_pick_{kind}"] = target
+                            if res["grade_error"]:
+                                st.session_state["report_notice"] = (
+                                    "warning",
+                                    f"Generated {ADJ[kind]} report for {stats.label(target)}, but could not grade it: {res['grade_error']}",
+                                )
+                            else:
+                                st.session_state["report_notice"] = (
+                                    "success",
+                                    f"Generated {ADJ[kind]} report for {stats.label(target)}.",
+                                )
+                            st.rerun()
+                        elif res["status"] == "failed":
+                            if res["preserved"]:
+                                st.session_state["report_notice"] = (
+                                    "error",
+                                    f"Could not regenerate {stats.label(target)}: {res['error']}. The existing report was kept.",
+                                )
+                            st.rerun()
+                        elif res["status"] == "no_data":
+                            st.info(res["error"], icon=":material/info:")
+                note = f"Uses `{model_label}` (aggregates only, no VIN or coordinates)."
+                if target in in_progress:
+                    note += " This period has not ended yet; the report will cover data so far."
+                st.caption(note)
+        if st.button("Lock", key="admin_lock_report", type="tertiary"):
+            admin.lock(st.session_state)
+            st.rerun()
+
+
 if REPORT_ON:
     with tabs["Report"], closing(connect(DB_PATH)) as rdb:
         kind = REPORT_KIND.get(period_days)
         if period_days == 1:
             st.caption(":material/info: Reports start at 7 days: pick 7 days, 30 days, 90 days or 1 year.")
-        elif kind is None:        # All: the best graded report of each kind (report.best)
-            shown = 0
-            for k in stats.KINDS:
-                top = report.best(rdb, k)
-                if top:
-                    st.subheader(ADJ[k].capitalize())
-                    head = (f"Best {k} · {stats.label(top['week'])} · {top['score']}/10: {top['score_note']}"
-                            if top["score"] is not None else f"Latest {k} (not graded yet) · {stats.label(top['week'])}")
-                    show_report(rdb, top["week"], head)
-                    shown += 1
-            if not shown:
-                empty("No report yet. A timer on the server writes the weekly, monthly, quarterly and yearly reports "
-                      "once each period ends; run `deploy/report.sh` there to create the first.", ":material/auto_awesome:")
         else:
-            reports = report.list_reports(rdb, kind)
-            failure = report.latest_failure(rdb, kind)
-            if failure:
-                st.warning(f"The {ADJ[kind]} report for {stats.label(failure['week'])} could not be written: {failure['error']} "
-                           f"({failure['failed_at'][:16].replace('T', ' ')} UTC)." + (" The report below is the previous one." if reports else ""),
-                           icon=":material/error:")
-            if not reports:
-                ends = stats.bounds(stats.period_id(kind, now_local.date()))[2]
-                empty(f"No {ADJ[kind]} report yet. The first is written on {ends:%-d %b %Y}, once the current {kind} ends; "
-                      "run `deploy/report.sh` on the server to create one for an earlier period.", ":material/auto_awesome:")
+            notice = st.session_state.pop("report_notice", None)
+            if notice:
+                level, msg = notice
+                if level == "success":
+                    st.success(msg, icon=":material/check_circle:")
+                elif level == "warning":
+                    st.warning(msg, icon=":material/warning:")
+                else:
+                    st.error(msg, icon=":material/error:")
+            if kind is None:        # All: the best graded report of each kind (report.best)
+                shown = 0
+                for k in stats.KINDS:
+                    top = report.best(rdb, k)
+                    if top:
+                        st.subheader(ADJ[k].capitalize())
+                        head = (f"Best {k} · {stats.label(top['week'])} · {top['score']}/10: {top['score_note']}"
+                                if top["score"] is not None else f"Latest {k} (not graded yet) · {stats.label(top['week'])}")
+                        show_report(rdb, top["week"], head)
+                        shown += 1
+                if not shown:
+                    hint = ("generate one below or run `deploy/report.sh` on the server."
+                            if admin.configured() else "run `deploy/report.sh` there to create the first.")
+                    empty("No report yet. A timer on the server writes the weekly, monthly, quarterly and yearly reports "
+                          f"once each period ends; {hint}", ":material/auto_awesome:")
+                report_admin_panel(rdb, None, [], None, all_trips, all_sessions, now_local,
+                                   expanded=(shown == 0) and admin.configured())
             else:
-                pid = st.selectbox(ADJ[kind].capitalize() + " report", [r["week"] for r in reports], format_func=stats.label,
-                                   label_visibility="collapsed")
-                show_report(rdb, pid)
-                st.caption(f"Reports cover calendar {kind}s, not the rolling {period_days} days of the other tabs.")
+                reports = report.list_reports(rdb, kind)
+                failure = report.latest_failure(rdb, kind)
+                if failure:
+                    st.warning(f"The {ADJ[kind]} report for {stats.label(failure['week'])} could not be written: {failure['error']} "
+                               f"({failure['failed_at'][:16].replace('T', ' ')} UTC)." + (" The report below is the previous one." if reports else ""),
+                               icon=":material/error:")
+                if not reports:
+                    ends = stats.bounds(stats.period_id(kind, now_local.date()))[2]
+                    hint = ("generate one below or run `deploy/report.sh` on the server for an earlier period."
+                            if admin.configured() else "run `deploy/report.sh` on the server to create one for an earlier period.")
+                    empty(f"No {ADJ[kind]} report yet. The first is written on {ends:%-d %b %Y}, once the current {kind} ends; "
+                          f"{hint}", ":material/auto_awesome:")
+                else:
+                    ids = [r["week"] for r in reports]
+                    pick_key = f"report_pick_{kind}"
+                    if st.session_state.get(pick_key) not in ids:
+                        st.session_state.pop(pick_key, None)
+                    pid = st.selectbox(ADJ[kind].capitalize() + " report", ids, format_func=stats.label,
+                                       key=pick_key, label_visibility="collapsed")
+                    show_report(rdb, pid)
+                    st.caption(f"Reports cover calendar {kind}s, not the rolling {period_days} days of the other tabs.")
+                report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now_local)
 
 # ---- trips ---------------------------------------------------------------
 with tab_trips:

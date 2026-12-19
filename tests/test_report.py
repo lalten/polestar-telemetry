@@ -459,3 +459,123 @@ def test_trip_crossing_period_cutoff_does_not_inflate_parked_drain(tmp_path):
     s = stats.summary(d, "2026-W21")
     assert s["driving"]["trips"] == 0
     assert s["battery"]["parked_drain_pct"] == 1.0
+
+
+def test_periods_with_data_returns_newest_first():
+    import pandas as pd
+    trips = pd.DataFrame({"start": pd.to_datetime(["2026-05-12T07:00Z", "2026-05-19T07:00Z"])})
+    sessions = pd.DataFrame({"start": pd.to_datetime(["2026-05-13T21:00Z", "2026-06-02T10:00Z"])})
+    assert stats.periods_with_data(trips, sessions, "month", TZ) == ["2026-06", "2026-05"]
+    assert stats.periods_with_data(trips, sessions, "week", TZ) == ["2026-W23", "2026-W21", "2026-W20"]
+    assert stats.periods_with_data(pd.DataFrame(), pd.DataFrame(), "month", TZ) == []
+    with pytest.raises(ValueError, match="unknown period kind"):
+        stats.periods_with_data(trips, sessions, "decade", TZ)
+
+
+def test_provider_status(monkeypatch):
+    label, err = report.provider_status()
+    assert label is None and "ANTHROPIC_API_KEY" in err
+    secret = "sk-ant-never-leak"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", secret)
+    label, err = report.provider_status()
+    assert label == "anthropic/claude-sonnet-5-5" and err is None
+    assert secret not in label
+
+
+def test_run_period_generates_and_grades_and_clears_failure(db, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    report.record_failure(db, "2026-W20", "old error")
+    replies = iter([
+        {"content": [{"type": "text", "text": "## Great week\n- 30 km driven"}]},
+        {"content": [{"type": "text", "text": '{"score": 9, "reason": "Clear and accurate."}'}]},
+    ])
+    calls = []
+
+    def handler(req):
+        calls.append(req)
+        return httpx.Response(200, json=next(replies))
+
+    res = report.run_period(db, "2026-W20", http=_mock_http(handler))
+    assert res == {"period": "2026-W20", "status": "generated", "grade": (9, "Clear and accurate."),
+                   "error": None, "grade_error": None, "preserved": False}
+    assert len(calls) == 2
+    assert report.latest_failure(db) is None
+    got = report.get(db, "2026-W20")
+    assert got["markdown"].startswith("## Great week") and got["score"] == 9
+
+    # Calling again without force skips with zero HTTP calls
+    res_skip = report.run_period(db, "2026-W20", force=False, http=_mock_http(handler))
+    assert res_skip["status"] == "skipped" and res_skip["preserved"] is True and len(calls) == 2
+
+
+def test_run_period_data_gate_skips_empty_period(db, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    calls = []
+    http = _mock_http(lambda req: (calls.append(req), httpx.Response(200, json={}))[1])
+    res = report.run_period(db, "2026-W25", http=http)
+    assert res["status"] == "no_data" and "No trips or charge sessions" in res["error"]
+    assert calls == [] and report.latest_failure(db) is None and not report.exists(db, "2026-W25")
+
+
+def test_run_period_failures_preserve_existing_and_record_new(db, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
+    bad = _mock_http(lambda req: httpx.Response(500, json={"error": {"message": "boom"}}))
+    monkeypatch.setattr(report.time, "sleep", lambda _: None)
+
+    res = report.run_period(db, "2026-W20", http=bad)
+    assert res["status"] == "failed" and res["preserved"] is False and "HTTP 500" in res["error"]
+    assert not report.exists(db, "2026-W20")
+    assert report.latest_failure(db)["week"] == "2026-W20"
+
+    report.store(db, "2026-W20", "## Original", {"driving": {"trips": 1}}, "openai/gpt-6.2-sol")
+    report.store_grade(db, "2026-W20", 8, "Solid.")
+    res_regen = report.run_period(db, "2026-W20", force=True, http=bad)
+    assert res_regen["status"] == "failed" and res_regen["preserved"] is True
+    kept = report.get(db, "2026-W20")
+    assert kept["markdown"] == "## Original" and kept["score"] == 8
+
+
+def test_run_period_keeps_report_when_grading_fails(db, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
+    replies = iter([
+        httpx.Response(200, json={"choices": [{"message": {"content": "## Kept report"}}]}),
+        httpx.Response(200, json={"choices": [{"message": {"content": "not json"}}]}),
+    ])
+    res = report.run_period(db, "2026-W20", http=_mock_http(lambda req: next(replies)))
+    assert res["status"] == "generated" and res["grade"] is None and res["grade_error"]
+    assert report.get(db, "2026-W20")["markdown"] == "## Kept report"
+    assert report.latest_failure(db) is None
+
+
+def test_run_due_runs_due_grades_ungraded_and_continues_on_failure(db, monkeypatch):
+    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
+        report.run_due(db, now=dt.datetime(2026, 7, 2, 9))
+    assert report.latest_failure(db) is None
+
+    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
+    monkeypatch.setattr(report.time, "sleep", lambda _: None)
+    # Add data in W21 so two periods are due (W20 and W21); add an older stored ungraded report (W19).
+    n = 200
+    n += 1; snap(db, n, "odometer", epoch(19, 7), odometerMeters=5_100_000)
+    n += 1; snap(db, n, "odometer", epoch(19, 7, 20), odometerMeters=5_110_000)
+    n += 1; snap(db, n, "availability", epoch(19, 7), usageMode="USAGE_MODE_DRIVING")
+    n += 1; snap(db, n, "availability", epoch(19, 7, 20), usageMode="USAGE_MODE_INACTIVE")
+    db.commit()
+    report.store(db, "2026-W19", "## W19", {"driving": {"trips": 1}}, "openai/gpt-6.2-sol")
+
+    def handler(req):
+        body = json.loads(req.content)
+        prompt = body["messages"][0]["content"]
+        if "You grade" in prompt:
+            return httpx.Response(200, json={"choices": [{"message": {"content": '{"score": 7, "reason": "Ok."}'}}]})
+        if '"period_id": "2026-W20"' in prompt:
+            return httpx.Response(400, json={"error": {"message": "bad req"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "## Generated W21"}}]})
+
+    out = report.run_due(db, now=dt.datetime(2026, 5, 27, 9), http=_mock_http(handler))
+    by_id = {r["period"]: r["status"] for r in out["results"]}
+    assert by_id == {"2026-W20": "failed", "2026-W21": "generated"}
+    assert out["graded"] == ["2026-W19"] and out["grade_errors"] == []
+    assert report.get(db, "2026-W19")["score"] == 7
+    assert report.get(db, "2026-W21")["score"] == 7
+    assert report.latest_failure(db)["week"] == "2026-W20"

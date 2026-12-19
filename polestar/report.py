@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import os
 import sys
+import threading
 import time
 from zoneinfo import ZoneInfo
 
@@ -59,6 +60,7 @@ JSON:
 """
 
 ANTHROPIC_VERSION = "2023-06-01"
+RUN_LOCK = threading.Lock()
 PROVIDERS = {
     "anthropic": {
         "env": ("ANTHROPIC_API_KEY",),
@@ -385,6 +387,65 @@ def grade(db, pid, model=None, provider=None, base_url=None, http=None):
     score, reason = parse_grade(answer)
     store_grade(db, pid, score, reason)
     return score, reason
+
+
+def provider_status(cfg=None):
+    """Return ('provider/model', None) if report generation is configured, else (None, reason)."""
+    try:
+        prov, mod, _, _ = resolve_provider(cfg=cfg)
+    except RuntimeError as e:
+        return None, str(e)
+    return f"{prov}/{mod}", None
+
+
+def run_period(db, pid, model=None, force=False, provider=None, base_url=None, http=None):
+    """Generate and grade period `pid`, enforcing the data gate and preserving existing reports on failure."""
+    stats.kind_of(pid)
+    had_existing = exists(db, pid)
+    if had_existing and not force:
+        return {"period": pid, "status": "skipped", "grade": None, "error": None, "grade_error": None, "preserved": True}
+    period_stats = stats.summary(db, pid)
+    if not has_data(period_stats):
+        return {"period": pid, "status": "no_data", "grade": None,
+                "error": f"No trips or charge sessions in {stats.label(pid)}.",
+                "grade_error": None, "preserved": had_existing}
+    try:
+        prov, mod, api_key, url = resolve_provider(provider, model, base_url)
+        markdown = call_llm(build_prompt(period_stats), prov, mod, api_key, base_url=url, http=http)
+        store(db, pid, markdown, period_stats, f"{prov}/{mod}")
+    except RuntimeError as e:
+        record_failure(db, pid, str(e))
+        return {"period": pid, "status": "failed", "grade": None, "error": str(e),
+                "grade_error": None, "preserved": had_existing}
+    sc = None
+    grade_error = None
+    try:
+        sc = grade(db, pid, model=model, provider=provider, base_url=base_url, http=http)
+    except (RuntimeError, ValueError, KeyError, TypeError) as e:
+        grade_error = str(e)
+    return {"period": pid, "status": "generated", "grade": sc, "error": None,
+            "grade_error": grade_error, "preserved": had_existing}
+
+
+def run_due(db, now=None, model=None, provider=None, base_url=None, http=None):
+    """Generate and grade all due periods, then grade any remaining ungraded reports."""
+    resolve_provider(provider, model, base_url)
+    now = now or _now()
+    results = []
+    for pid in due(db, now):
+        results.append(run_period(db, pid, model=model, force=False, provider=provider, base_url=base_url, http=http))
+    ran = {r["period"] for r in results}
+    graded = []
+    grade_errors = []
+    for pid in ungraded(db):
+        if pid in ran:
+            continue
+        try:
+            grade(db, pid, model=model, provider=provider, base_url=base_url, http=http)
+            graded.append(pid)
+        except (RuntimeError, ValueError, KeyError, TypeError) as e:
+            grade_errors.append((pid, str(e)))
+    return {"results": results, "graded": graded, "grade_errors": grade_errors}
 
 
 def _now():

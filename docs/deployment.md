@@ -63,7 +63,7 @@ The dashboard listens on `127.0.0.1:8501` by default. Decide who can see your dr
     docker compose restart app
     ```
   - A plain-text value also works: anything not starting with `$argon2` is compared as is. `openssl rand -base64 18` makes a good one.
-- **Admin password:** `ADMIN_PASSWORD` guards manual charge costs and place labels on the Path tab. It takes the same plain or Argon2 value.
+- **Admin password:** `ADMIN_PASSWORD` guards manual charge costs, place labels on the Path tab, and generating reports from the Report tab. It takes the same plain or Argon2 value.
 - **`.env` hygiene:** keep it at mode 600 and keep one line per variable.
 - **Behaviour:** nothing is read or drawn before sign-in. A session lasts 12 hours (admin: 15 minutes), and five wrong guesses lock every session for a minute.
 - **Limits:** no user accounts or per-IP lockout; the hash protects `.env`, not plain HTTP traffic. Keep it on localhost, a VPN (Tailscale), or behind a TLS reverse proxy (Caddy, nginx). `/_stcore/health` and static files answer without a login.
@@ -108,7 +108,7 @@ deploy/report.sh 2026-W47
 
 It uses `docker compose exec -T collector` by default (override with `COMPOSE="podman compose"` and `COLLECTOR_SERVICE=collector`). Only aggregated figures are sent, never the VIN or coordinates. Each stored report is graded by a second model call (the dashboard's All view shows the best of each kind); a failed grading is retried on the next run.
 
-**On a deployed stack, always run `deploy/report.sh`.** `mise run report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
+**On a deployed stack, trigger reports from the Report tab (under "Generate report", unlocked with `ADMIN_PASSWORD`) or run `deploy/report.sh`.** `docker-compose.yml` passes the report API key and `REPORT_*` settings to both `collector` and `app` (`app` still never receives your Polestar API credentials). `mise run report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
 
 If a run fails (for example, a missing or revoked API key), the Report tab keeps the previous report and shows a warning with the failed step. The same warning goes to stderr and, if `NOTIFY_URL` is set, to your phone—never database data.
 
