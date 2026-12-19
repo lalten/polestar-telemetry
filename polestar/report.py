@@ -1,15 +1,15 @@
-"""Weekly, monthly, quarterly and yearly "hot takes" written by an LLM API provider configured via an API key
-in `.env` (Anthropic, OpenAI, Google Gemini, Mistral or xAI, plus an optional `base_url` override). A report is
-keyed by its period id (2026-W47, 2026-11, 2026-Q4, 2026; see stats.py).
+"""Weekly, monthly, quarterly and yearly "hot takes" written by an LLM API provider configured via
+`REPORT_*_API_KEY` or `[report] *_api_key` (Anthropic, OpenAI, Google Gemini, Mistral or xAI, plus an
+optional `base_url` override). A report is keyed by its period id (2026-W47, 2026-11, 2026-Q4, 2026;
+see stats.py).
 
 Typical flows:
-  local:     python -m polestar.report --generate [--period ID]   (reads API key from .env / environment)
+  local:     python -m polestar.report --generate [--period ID]   (reads API key from .env / environment / config.toml)
   scheduled: polestar.collect runs maybe_run_scheduled() daily using the SQLite report_schedule table (default 08:15)
   manual:    admin-gated Report tab in the dashboard, or python -m polestar.report --generate --period ID."""
 import argparse
 import datetime as dt
 import json
-import os
 import sys
 import threading
 import time
@@ -18,8 +18,9 @@ from zoneinfo import ZoneInfo
 import httpx
 from dotenv import load_dotenv
 
-from . import config, stats
-from .collect import DB_PATH, connect
+from . import collect, config, stats
+
+DB_PATH = None  # optional override (primarily for tests)
 
 PROMPT = """You write the %(adj)s "hot takes" for the owner of a Polestar 2. Below is a JSON summary of \
 the last %(unit)s's usage from their own telemetry tracker. All energy figures are estimates and there are no \
@@ -48,31 +49,36 @@ ANTHROPIC_VERSION = "2023-06-01"
 RUN_LOCK = threading.Lock()
 PROVIDERS = {
     "anthropic": {
-        "env": ("ANTHROPIC_API_KEY",),
+        "env": "REPORT_ANTHROPIC_API_KEY",
+        "key": "anthropic_api_key",
         "default_model": "claude-sonnet-5-5",
         "url": "https://api.anthropic.com/v1/messages",
         "format": "anthropic",
     },
     "openai": {
-        "env": ("OPENAI_API_KEY",),
+        "env": "REPORT_OPENAI_API_KEY",
+        "key": "openai_api_key",
         "default_model": "gpt-6.2-sol",
         "url": "https://api.openai.com/v1/chat/completions",
         "format": "openai",
     },
     "gemini": {
-        "env": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+        "env": "REPORT_GEMINI_API_KEY",
+        "key": "gemini_api_key",
         "default_model": "gemini-4-hydrogen",
         "url": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         "format": "gemini",
     },
     "mistral": {
-        "env": ("MISTRAL_API_KEY",),
+        "env": "REPORT_MISTRAL_API_KEY",
+        "key": "mistral_api_key",
         "default_model": "mistral-large-latest",
         "url": "https://api.mistral.ai/v1/chat/completions",
         "format": "openai",
     },
     "xai": {
-        "env": ("XAI_API_KEY",),
+        "env": "REPORT_XAI_API_KEY",
+        "key": "xai_api_key",
         "default_model": "grok-4.7",
         "url": "https://api.x.ai/v1/chat/completions",
         "format": "openai",
@@ -172,24 +178,21 @@ def get(db, week):
     return dict(zip(("week", "created_at", "model", "markdown", "stats"), row)) if row else None
 
 
-def _api_key(provider):
-    for var in PROVIDERS[provider]["env"]:
-        val = (os.environ.get(var) or "").strip()
-        if val:
-            return val
-    return None
+def _api_key(provider, rcfg):
+    val = (rcfg.get(PROVIDERS[provider]["key"]) or "").strip()
+    return val or None
 
 
 def resolve_provider(provider=None, model=None, base_url=None, cfg=None):
-    """Return (provider, model, api_key, base_url) from arguments, config.toml and env vars."""
+    """Return (provider, model, api_key, base_url) from arguments, env vars and config.toml."""
     load_dotenv()
     rcfg = (cfg if cfg is not None else config.load())["report"]
     provider = (provider or rcfg.get("provider") or "").strip().lower() or None
     if provider is None:
-        found = [name for name in PROVIDERS if _api_key(name)]
+        found = [name for name in PROVIDERS if _api_key(name, rcfg)]
         if not found:
-            keys = ", ".join(spec["env"][0] for spec in PROVIDERS.values())
-            raise RuntimeError(f"no report API key found; set one of {keys} in .env")
+            keys = ", ".join(spec["env"] for spec in PROVIDERS.values())
+            raise RuntimeError(f"no report API key found; set one of {keys} (or [report] *_api_key in config.toml)")
         if len(found) > 1:
             names = ", ".join(found)
             raise RuntimeError(f"multiple report API keys found ({names}); set [report] provider or --provider")
@@ -197,9 +200,13 @@ def resolve_provider(provider=None, model=None, base_url=None, cfg=None):
     if provider not in PROVIDERS:
         names = ", ".join(PROVIDERS)
         raise RuntimeError(f"unknown report provider {provider!r}; expected one of: {names}")
-    api_key = _api_key(provider)
+    api_key = _api_key(provider, rcfg)
     if not api_key:
-        raise RuntimeError(f"{PROVIDERS[provider]['env'][0]} is not set for report provider {provider!r}")
+        spec = PROVIDERS[provider]
+        raise RuntimeError(
+            f"{spec['env']} is not set for report provider {provider!r} "
+            f"(or set [report] {spec['key']} in config.toml)"
+        )
     model = (model or rcfg.get("model") or PROVIDERS[provider]["default_model"]).strip()
     base_url = (base_url or rcfg.get("base_url") or "").strip() or None
     return provider, model, api_key, base_url
@@ -322,10 +329,11 @@ def generate(db, pid, model=None, force=False, provider=None, base_url=None, htt
     return markdown
 
 
-def has_api_key():
-    """True if at least one LLM provider API key is set in the environment or `.env`."""
+def has_api_key(cfg=None):
+    """True if at least one LLM provider API key is set in the environment, `.env`, or `config.toml`."""
     load_dotenv()
-    return any(_api_key(name) for name in PROVIDERS)
+    rcfg = (cfg if cfg is not None else config.load())["report"]
+    return any(_api_key(name, rcfg) for name in PROVIDERS)
 
 
 DEFAULT_SCHEDULE_TIME = "08:15"
@@ -401,7 +409,7 @@ def maybe_run_scheduled(db, cfg=None, now=None, notify=None, http=None):
         return None
     if sched["last_run_date"] == now.date().isoformat():
         return None
-    if not has_api_key():
+    if not has_api_key(cfg=cfg):
         return None
     record_schedule_run(db, now.date())
     try:
@@ -486,7 +494,7 @@ def main():
         print(f"{prov}/{mod}")
         return
 
-    db = connect(DB_PATH)
+    db = collect.connect(DB_PATH or collect.db_path())
 
     if args.due:
         print("\n".join(due(db, _now())))

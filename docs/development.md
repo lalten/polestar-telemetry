@@ -20,7 +20,8 @@ See [`AGENTS.md`](../AGENTS.md) for coding rules and [Deployment](deployment.md)
 | `polestar/charging.py` | The car's charging settings, plug-state and amp-limit checks |
 | `polestar/stats.py` | Period ids and aggregates (week, month, quarter, year) without VIN or coordinates |
 | `polestar/report.py` | Period reports: prompt, storage, due periods, API-key provider calls (Anthropic, OpenAI, Gemini, Mistral, xAI) |
-| `polestar/auth.py` | OIDC auth helpers, bootstrap admins, SQLite `users` allowlist |
+| `polestar/auth.py` | OIDC auth helpers, bootstrap admins, SQLite `users` allowlist, temporary Streamlit secrets file |
+| `polestar/serve.py` | Dashboard launcher: writes the OIDC settings to a temporary Streamlit secrets file and runs `streamlit run app.py` |
 | `polestar/freshness.py` | Poll freshness check (`--check`), Healthchecks.io heartbeat and ntfy notifications |
 | `polestar/backup.py` | WAL-safe gzipped online SQLite backups with retention pruning and `--stdout` streaming |
 | `polestar/costs.py` | Manual charge costs stored per session |

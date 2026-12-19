@@ -10,8 +10,9 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import charging, config, costs, derive, insights
-from .collect import DB_PATH, connect
+from . import charging, collect, config, costs, derive, insights
+
+DB_PATH = None  # optional override (primarily for tests)
 
 
 def week_id(day):
@@ -154,8 +155,8 @@ def summary(db, pid):
     battery, odometer = derive.load(db, "battery"), derive.load(db, "odometer")
     location, availability = derive.load(db, "location"), derive.load(db, "availability")
     health, pre = derive.load(db, "health"), derive.load(db, "preCleaning")
-    trips = derive.trips(odometer, battery, availability=availability)
-    sessions = derive.price_sessions(derive.charge_sessions(battery), location, cfg, battery, manual=costs.load(db),
+    trips = derive.trips(odometer, battery, availability=availability, battery_kwh=cfg["battery_kwh"])
+    sessions = derive.price_sessions(derive.charge_sessions(battery, battery_kwh=cfg["battery_kwh"]), location, cfg, battery, manual=costs.load(db),
                                      locations=costs.load_locations(db))
 
     def window(a, b):
@@ -227,9 +228,10 @@ def main():
     ap = argparse.ArgumentParser(description="Print a period's stats as JSON")
     ap.add_argument("--period", default="last", help="period id (2026-W46, 2026-11, 2026-Q4, 2026), or 'last' (week)")
     args = ap.parse_args()
-    tz = ZoneInfo(config.load()["report"]["timezone"])
+    cfg = config.load()
+    tz = ZoneInfo(cfg["report"]["timezone"])
     pid = last_full_week(dt.datetime.now(tz)) if args.period == "last" else args.period
-    with closing(connect(DB_PATH)) as db:
+    with closing(collect.connect(DB_PATH or collect.db_path(cfg))) as db:
         print(json.dumps(summary(db, pid), indent=2))
 
 

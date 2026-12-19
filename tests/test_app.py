@@ -25,12 +25,12 @@ def demo_db(tmp_path_factory):
 def app(demo_db, monkeypatch):
     monkeypatch.setattr(collect, "DB_PATH", demo_db)
     monkeypatch.setenv("CONFIG_PATH", str(Path(__file__).parent / "synthetic_config.toml"))
-    monkeypatch.setenv("ADMIN_EMAILS", "owner@example.com")
+    monkeypatch.setenv("AUTH_ADMINS", "owner@example.com")
     monkeypatch.setattr(auth, "configured", lambda: True)
     monkeypatch.setattr(report, "load_dotenv", lambda: None)
     for var in (
-        "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
-        "MISTRAL_API_KEY", "XAI_API_KEY", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL",
+        "REPORT_ANTHROPIC_API_KEY", "REPORT_OPENAI_API_KEY", "REPORT_GEMINI_API_KEY",
+        "REPORT_MISTRAL_API_KEY", "REPORT_XAI_API_KEY", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL",
     ):
         monkeypatch.delenv(var, raising=False)
     at = AppTest.from_file(str(Path(__file__).parent.parent / "app.py"), default_timeout=120)
@@ -46,7 +46,7 @@ def test_dashboard_renders_without_exceptions(app):
 
 def test_report_tab_is_hidden_when_the_integration_is_disabled(app, tmp_path, monkeypatch):
     cfg = tmp_path / "off.toml"
-    cfg.write_text((Path(__file__).parent / "synthetic_config.toml").read_text().replace("[report]", "[report]\nenabled = false"))
+    cfg.write_text((Path(__file__).parent / "synthetic_config.toml").read_text().replace("enabled = true", "enabled = false"))
     monkeypatch.setenv("CONFIG_PATH", str(cfg))
     at = app.run()
     assert not at.exception
@@ -156,7 +156,7 @@ def test_period_can_be_the_last_day(app):
 
 def test_oidc_login_gate_blocks_logged_out_unverified_and_unauthorized(app, monkeypatch):
     monkeypatch.setattr(auth, "configured", lambda: True)
-    monkeypatch.setenv("ADMIN_EMAILS", "owner@example.com")
+    monkeypatch.setenv("AUTH_ADMINS", "owner@example.com")
 
     # Logged out
     app.user = {"is_logged_in": False}
@@ -188,7 +188,7 @@ def test_oidc_login_gate_blocks_logged_out_unverified_and_unauthorized(app, monk
 
 
 def test_invited_viewer_can_read_but_not_edit(app, demo_db, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
     with collect.connect(demo_db) as db:
         auth.upsert_user(db, "viewer@example.com", is_admin=False, cfg={"auth": {"admins": ["owner@example.com"]}})
     try:
@@ -347,7 +347,7 @@ def test_report_trigger_without_api_key_shows_hint(app):
 
 
 def test_report_trigger_generates_and_switches_to_regenerate(app, demo_db, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
     calls = []
 
     def fake_llm(prompt, provider, model, api_key, base_url=None, http=None):
@@ -372,7 +372,7 @@ def test_report_trigger_generates_and_switches_to_regenerate(app, demo_db, monke
 
 
 def test_report_trigger_failures_record_or_preserve(app, demo_db, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
 
     def boom(prompt, provider, model, api_key, base_url=None, http=None):
         raise RuntimeError("anthropic API returned HTTP 500: boom")
@@ -402,7 +402,7 @@ def test_report_trigger_failures_record_or_preserve(app, demo_db, monkeypatch):
 
 
 def test_report_trigger_all_view_runs_due_reports(app, demo_db, monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
+    monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
 
     def fake_llm(prompt, provider, model, api_key, base_url=None, http=None):
         return "## Due report\n- Solid."

@@ -78,7 +78,7 @@ Dotted lines are conventions kept by the code, not foreign keys: SQLite is not a
 | `session_costs` | dashboard, behind OIDC admin access (`costs.py`) | What you actually paid for a charge session, which replaces the tariff estimate. |
 | `session_locations` | dashboard, behind OIDC admin access (`costs.py`) | Where a charge session really was, which replaces the detected place: a `config.toml` location name (priced with its tariff and fee) or any other label (priced at the default price). |
 | `place_labels` | dashboard, behind OIDC admin access (`path.py`) | A name for a place the Path tab grouped automatically. |
-| `users` | dashboard Users tab, behind OIDC admin access (`auth.py`) | Emails allowed to sign in via OIDC, with `is_admin` role. Bootstrap admins come from `ADMIN_EMAILS` / `[auth] admins`. Never read in report stats. |
+| `users` | dashboard Users tab, behind OIDC admin access (`auth.py`) | Emails allowed to sign in via OIDC, with `is_admin` role. Bootstrap admins come from `AUTH_ADMINS` / `[auth] admins`. Never read in report stats. |
 
 ## Snapshot domains
 

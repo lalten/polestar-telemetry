@@ -2,7 +2,7 @@
 timezone = "Europe/Stockholm"
 
 [report]
-timezone = "Europe/Stockholm"
+enabled = true
 
 [[location]]
 name = "Home"

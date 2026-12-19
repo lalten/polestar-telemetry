@@ -1,7 +1,7 @@
 """WAL-safe online SQLite backup, gzipped with mode 0600 and retention pruning.
 
 Usage:
-  python -m polestar.backup                    # writes telemetry-YYYYMMDD-HHMM.db.gz into BACKUP_DIR (or <db dir>/backups)
+  python -m polestar.backup                    # writes telemetry-YYYYMMDD-HHMM.db.gz into BACKUP_DIR / [backup] dir (or <db dir>/backups)
   python -m polestar.backup --dest DIR --keep 14
   python -m polestar.backup --stdout           # stream gzipped backup to stdout (for host-side copies via docker compose exec)
 """
@@ -102,20 +102,23 @@ def backup_stdout(db_path, out=None):
 
 
 def main():
-    from .collect import DB_PATH
+    from . import collect, config
 
-    default_dest = os.environ.get("BACKUP_DIR") or os.path.join(os.path.dirname(DB_PATH) or ".", "backups")
+    cfg = config.load()
+    path = collect.db_path(cfg)
+    bcfg = cfg["backup"]
+    default_dest = bcfg["dir"] or os.path.join(os.path.dirname(path) or ".", "backups")
     ap = argparse.ArgumentParser(description="Create a gzipped online SQLite backup.")
     ap.add_argument("--dest", default=default_dest, help="destination directory")
-    ap.add_argument("--keep", type=int, default=int(os.environ.get("BACKUP_KEEP", "14")),
+    ap.add_argument("--keep", type=int, default=bcfg["keep"],
                     help="number of backups to keep (0 disables pruning)")
     ap.add_argument("--stdout", action="store_true", help="stream gzipped backup to stdout")
     args = ap.parse_args()
 
     if args.stdout:
-        backup_stdout(DB_PATH)
+        backup_stdout(path)
     else:
-        out, kept = backup_db(DB_PATH, args.dest, keep=args.keep)
+        out, kept = backup_db(path, args.dest, keep=args.keep)
         print(f"backup written: {out} ({kept} kept)")
 
 

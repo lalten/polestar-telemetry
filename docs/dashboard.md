@@ -11,7 +11,7 @@
 - **Path:** the Hero's Path: a map trail you can replay day by day (the camera jumps to each day's trips), a stays timeline and a places table. The car reports a position only when parked, so each trip is a gentle curve between where it started and where it parked, not the road. Places take the names of the locations in `config.toml`; other parked spots are grouped as "Place 1", "Place 2" and so on. A trip with no position at one end is counted but not drawn. It needs history to fill in. To name a grouped place (for example "Gym" instead of "Place 2"), open "Name a place" under the Places table (requires OIDC admin access); the name replaces the automatic one everywhere on the tab and survives new data.
 - **Air:** cabin PM2.5 with Good, Moderate and High bands (limits in `config.toml` under `[air]`), the readings, a daily mean and range chart, and pre-cleaning cycles. The car's own air index is shown but not judged. The API documents neither its scale nor the PM2.5 unit (µg/m³ is assumed), and the car reports only now and then.
 - **Data:** snapshot counts and freshness per domain, and the latest raw payload.
-- **Users (admins only):** invite users by email to the OIDC allowlist, promote/demote admins, or remove users. Bootstrap admins from `ADMIN_EMAILS` / `[auth] admins` cannot be removed here.
+- **Users (admins only):** invite users by email to the OIDC allowlist, promote/demote admins, or remove users. Bootstrap admins from `AUTH_ADMINS` / `[auth] admins` cannot be removed here.
 
 The **Period** control under the title filters Trips, Charging, Battery, Insights, Path and Air. Now, Report and Data always show the latest.
 

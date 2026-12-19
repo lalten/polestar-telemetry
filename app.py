@@ -9,11 +9,13 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-from polestar import auth, charging, config, costs, derive, insights, path, report, stats, theme, views
+from polestar import auth, charging, collect, config, costs, derive, insights, path, report, stats, theme, views
 from polestar.client import DOMAINS
-from polestar.collect import DB_PATH, connect
+from polestar.collect import connect
 from polestar.derive import CHARGING_STATES
 from polestar.views import activity_grid_chart, bar_chart, charging_notes, chips, empty, fmt_daily, line_chart, location_map, rgba, soc_gauge
+
+DB_PATH = collect.db_path()
 
 st.set_page_config(page_title="Polestar telemetry", page_icon=":material/electric_car:", layout="wide",
                    initial_sidebar_state="collapsed")
@@ -36,7 +38,8 @@ def _auth_gate(error=None, caption=None, action=None):
 
 # OIDC login gate: nothing below runs, so no data is read, until an allowed user is signed in.
 if not auth.configured():
-    _auth_gate("Authentication is not configured. Add `[auth]` to `secrets.toml` to enable sign-in.")
+    _auth_gate("Authentication is not configured. Set the `AUTH_*` environment variables (or `[auth]` in "
+               "config.toml) and start the dashboard with `python -m polestar.serve`.")
 if auth.current_user() is None:
     _auth_gate(action="login")
 if not (email := auth.user_email()):
@@ -58,7 +61,7 @@ def manual_locations():
 
 
 def battery_kwh():
-    return st.session_state.get("battery_kwh", derive.BATTERY_KWH)
+    return st.session_state.get("battery_kwh", derive.default_battery_kwh())
 
 
 @st.cache_data(ttl=60)
@@ -149,7 +152,7 @@ def now_tab():
 # ---- sidebar -------------------------------------------------------------
 with st.sidebar:
     st.header("Settings")
-    st.number_input("Usable battery (kWh)", 40.0, 120.0, derive.BATTERY_KWH, 1.0, key="battery_kwh",
+    st.number_input("Usable battery (kWh)", 40.0, 120.0, derive.default_battery_kwh(), 1.0, key="battery_kwh",
                     help="Used to turn SoC changes into kWh. Estimate.")   # per session: not a shared module global
     if st.button("Reload data"):
         st.cache_data.clear()
@@ -603,7 +606,7 @@ with tab_ins:
     c[2].metric("Cost per 100 km", f"€{cost100:.2f}" if pd.notna(cost100) else "—", border=True,
                 help="Latest month in the period: charging cost divided by km driven. Needs priced sessions and trips.")
     if cfg_i["co2_g_per_kwh"] is None:
-        c[3].metric("CO2", "—", border=True, help="Set [co2] g_per_kwh in config.toml to enable.")
+        c[3].metric("CO2", "—", border=True, help="Set CO2_G_PER_KWH or [co2] g_per_kwh in config.toml to enable.")
     else:
         g = this["co2_g_per_km"] if this is not None else float("nan")
         c[3].metric("CO2", f"{g:.0f} g/km" if pd.notna(g) else "—", border=True,
@@ -660,7 +663,7 @@ with tab_air:
                     delta_color={"good": "normal", "moderate": "off", "high": "inverse"}.get(status, "off"),
                     delta_arrow="off",
                     help="Fine particles in the cabin. The API does not give the unit; assumed µg/m³. Good, Moderate and High "
-                         "follow the WHO 2021 guideline values and can be changed under [air] in config.toml.")
+                         "follow the WHO 2021 guideline values and can be changed with AIR_GOOD / AIR_MODERATE or under [air] in config.toml.")
         c[1].metric("Car's air index", f"{last['aqi']:.0f}" if pd.notna(last["aqi"]) else "—", border=True,
                     help="The car's own score. Its scale is undocumented and it tracks PM2.5 (about 1.4 times higher in the "
                          "stored readings), so it is not judged here.")

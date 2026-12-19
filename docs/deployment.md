@@ -13,7 +13,7 @@ Both services set `restart: unless-stopped`, include Docker health checks, and s
 curl -fsSLO https://raw.githubusercontent.com/lalten/polestar-telemetry/main/docker-compose.yml
 curl -fsSLO https://raw.githubusercontent.com/lalten/polestar-telemetry/main/.env.example
 mv .env.example .env && chmod 600 .env
-# edit .env: fill in APP_ID, SECRET and ACCOUNT_ID
+# edit .env: fill in POLESTAR_APP_ID, POLESTAR_SECRET and POLESTAR_ACCOUNT_ID
 docker compose up -d
 ```
 
@@ -49,36 +49,35 @@ Edits apply on the next poll (and on dashboard reload) without restarting the co
 
 The dashboard listens on `127.0.0.1:8501` by default. Decide who can see your drives and charging places before changing `BIND_ADDR`.
 
-- **Single sign-on (OIDC, required):** Uses Streamlit's built-in `st.login` / `st.logout` / `st.user` with any OpenID Connect provider. Without an `[auth]` section in `secrets.toml`, the dashboard refuses access (`/_stcore/health` stays available for Docker healthchecks).
-- **Configure the provider:** Create `/data/secrets.toml` (shared volume, or `.streamlit/secrets.toml` when running from source) with mode `600`:
-  ```toml
-  [auth]
-  redirect_uri = "https://<your-dashboard-host>/oauth2callback"
-  cookie_secret = "<run: openssl rand -base64 32>"
-  client_id = "<Application / Client ID>"
-  client_secret = "<Application / Client secret>"
-  server_metadata_url = "https://<your-idp>/.well-known/openid-configuration"
+- **Single sign-on (OIDC, required):** Uses Streamlit's built-in `st.login` / `st.logout` / `st.user` with any OpenID Connect provider. Until all five provider settings below are set, the dashboard refuses access (`/_stcore/health` stays available for Docker healthchecks).
+- **Configure the provider:** Add to `.env` (or the same keys under `[auth]` in `config.toml`):
+  ```sh
+  AUTH_REDIRECT_URI=https://<your-dashboard-host>/oauth2callback
+  AUTH_COOKIE_SECRET=<run: openssl rand -base64 32>
+  AUTH_CLIENT_ID=<Application / Client ID>
+  AUTH_CLIENT_SECRET=<Application / Client secret>
+  AUTH_SERVER_METADATA_URL=https://<your-idp>/.well-known/openid-configuration
   ```
-  Most providers require HTTPS on `redirect_uri` (terminate TLS with Caddy, nginx, Tailscale Serve, or Cloudflare Tunnel in front of `127.0.0.1:8501`).
-- **Bootstrap admin:** Set `ADMIN_EMAILS=you@example.com` in `.env` (comma-separated for multiple) or `[auth] admins = ["you@example.com"]` in `config.toml`. Bootstrap admins can always sign in and edit, and cannot be removed or demoted from the UI.
+  `python -m polestar.serve` (the container's default command and `mise run app`) writes these to a temporary `0600` file for Streamlit at startup and deletes it on exit, so there is no `secrets.toml` to manage. Only the `app` container receives them. Most providers require HTTPS on `redirect_uri` (terminate TLS with Caddy, nginx, Tailscale Serve, or Cloudflare Tunnel in front of `127.0.0.1:8501`). OIDC settings are read at startup: restart `app` after changing them.
+- **Bootstrap admin:** Set `AUTH_ADMINS=you@example.com` in `.env` (comma-separated for multiple) or `[auth] admins = ["you@example.com"]` in `config.toml`. Bootstrap admins can always sign in and edit, and cannot be removed or demoted from the UI.
 - **Invite users:** Signed-in admins get a **Users** tab to add emails to the SQLite allowlist (as viewer or admin), toggle roles, or remove users. Share the dashboard URL with them; no invite emails are sent.
-- **Secrets hygiene:** Keep `secrets.toml` and `.env` at mode `600` (both are excluded from git and Docker builds). `/_stcore/health` and static files answer without a login.
+- **Secrets hygiene:** Keep `.env` (and `config.toml` if it holds secrets) at mode `600`; both are excluded from git and Docker builds. `/_stcore/health` and static files answer without a login.
 - **Limits:** `st.login` keeps a signed identity cookie for 30 days; removing a user in the **Users** tab revokes access immediately (the `Now` tab re-checks every 60 seconds). Always serve over HTTPS or a private network such as Tailscale.
 
 ## Stale-data alert and health checks
 
 History cannot be re-fetched, so a collector that quietly stops is the worst failure. Freshness checking is built directly into the `collector` container—no host timer needed:
 
-- **Docker health check:** runs `python -m polestar.freshness --check` every 5 minutes and marks `collector` unhealthy if no data arrived from the API within `[alerts] stale_hours` (default 6). Before the first successful poll it reports healthy.
-- **External heartbeat (`HEARTBEAT_URL`):** set to a [Healthchecks.io](https://healthchecks.io) check URL (period 15 min, grace 30 min). The collector pings it while fresh and pings `/fail` when stale. If the whole host or container stops, Healthchecks alerts you from outside.
-- **Push notifications (`NOTIFY_URL`):** ntfy-style POST (`Title` header + plain-text body) on stale/recovery transitions and backup failures. Nothing from the database is ever sent.
+- **Docker health check:** runs `python -m polestar.freshness --check` every 5 minutes and marks `collector` unhealthy if no data arrived from the API within `ALERTS_STALE_HOURS` / `[alerts] stale_hours` (default 6). Before the first successful poll it reports healthy.
+- **External heartbeat (`ALERTS_HEARTBEAT_URL` / `[alerts] heartbeat_url`):** set to a [Healthchecks.io](https://healthchecks.io) check URL (period 15 min, grace 30 min). The collector pings it while fresh and pings `/fail` when stale. If the whole host or container stops, Healthchecks alerts you from outside.
+- **Push notifications (`ALERTS_NOTIFY_URL` / `[alerts] notify_url`):** ntfy-style POST (`Title` header + plain-text body) on stale/recovery transitions and backup failures. Nothing from the database is ever sent.
 - Both URLs are secrets; keep them out of git.
 
 ## Backups
 
 History cannot be re-fetched (the API only returns the current state), so back the database up.
 
-- **Automatic (built in):** while `BACKUP_DIR` is set (default `/data/backups`), the `collector` takes a WAL-safe online SQLite backup once every `BACKUP_INTERVAL_HOURS` (default 24), gzips it with mode `0600` (directory `0700`), and keeps the newest `BACKUP_KEEP` copies (default 14; set `BACKUP_KEEP=0` to disable). Backup failures are logged and sent to `NOTIFY_URL` if configured.
+- **Automatic (built in):** while `BACKUP_DIR` / `[backup] dir` is set (default `/data/backups` in Docker Compose), the `collector` takes a WAL-safe online SQLite backup once every `BACKUP_INTERVAL_HOURS` / `[backup] interval_hours` (default 24), gzips it with mode `0600` (directory `0700`), and keeps the newest `BACKUP_KEEP` / `[backup] keep` copies (default 14; set `0` to disable). Backup failures are logged and sent to `ALERTS_NOTIFY_URL` if configured.
 - **Manual inside the container:**
   ```sh
   docker compose exec collector python -m polestar.backup
@@ -97,9 +96,9 @@ docker compose pull && docker compose up -d
 
 ## Period reports (optional, API-key providers)
 
-Weekly, monthly, quarterly and yearly reports are written by calling an LLM provider API over HTTPS with an API key from `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `MISTRAL_API_KEY` or `XAI_API_KEY`, plus optional `REPORT_PROVIDER`, `REPORT_MODEL` and `REPORT_BASE_URL` or `[report]` in `/data/config.toml`), one per calendar period once it ends.
+Weekly, monthly, quarterly and yearly reports are written by calling an LLM provider API over HTTPS with an API key from `.env` (`REPORT_ANTHROPIC_API_KEY`, `REPORT_OPENAI_API_KEY`, `REPORT_GEMINI_API_KEY`, `REPORT_MISTRAL_API_KEY` or `REPORT_XAI_API_KEY`, plus optional `REPORT_PROVIDER`, `REPORT_MODEL` and `REPORT_BASE_URL` — all also settable under `[report]` in `/data/config.toml`), one per calendar period once it ends.
 
-Scheduling is built directly into the `collector` container—no host cron needed. The schedule is stored in SQLite (`report_schedule`, defaulting to daily at `08:15` in `[report] timezone` whenever an LLM API key is configured) and generates any due periods. Configure or disable it in **the dashboard's Report tab** under "Generate report" (requires OIDC admin access); changes apply on the next collector poll without restarting containers.
+Scheduling is built directly into the `collector` container—no host cron needed. The schedule is stored in SQLite (`report_schedule`, defaulting to daily at `08:15` in `TIMEZONE` / `timezone` whenever an LLM API key is configured) and generates any due periods. Configure or disable it in **the dashboard's Report tab** under "Generate report" (requires OIDC admin access); changes apply on the next collector poll without restarting containers.
 
 For an immediate manual run inside the container:
 
@@ -111,7 +110,7 @@ Only aggregated figures are sent, never the VIN or coordinates.
 
 **On a deployed stack, trigger reports from the Report tab (under "Generate report", requires OIDC admin access) or via `docker compose exec collector python -m polestar.report`.** `docker-compose.yml` passes the report API key and `REPORT_*` settings to both `collector` and `app` (`app` still never receives your Polestar API credentials). `mise run report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
 
-If a run fails (for example, a missing or revoked API key), the Report tab keeps the previous report and shows a warning with the failed step. The same warning goes to stderr and, if `NOTIFY_URL` is set, to your phone—never database data.
+If a run fails (for example, a missing or revoked API key), the Report tab keeps the previous report and shows a warning with the failed step. The same warning goes to stderr and, if `ALERTS_NOTIFY_URL` is set, to your phone—never database data.
 
 ## Troubleshooting
 

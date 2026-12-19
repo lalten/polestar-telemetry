@@ -260,8 +260,8 @@ def test_run_respects_retry_after_and_backs_off_across_cycles(db, tmp_path, monk
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
     monkeypatch.delenv("POLESTAR_VIN", raising=False)
     monkeypatch.delenv("BACKUP_DIR", raising=False)
-    monkeypatch.delenv("HEARTBEAT_URL", raising=False)
-    monkeypatch.delenv("NOTIFY_URL", raising=False)
+    monkeypatch.delenv("ALERTS_HEARTBEAT_URL", raising=False)
+    monkeypatch.delenv("ALERTS_NOTIFY_URL", raising=False)
     now = 1_700_000_000.0
     http_date = format_datetime(datetime.fromtimestamp(now + 950, tz=timezone.utc), usegmt=True)
     monkeypatch.setattr(client_mod.time, "time", lambda: now)
@@ -302,8 +302,8 @@ def test_run_checks_scheduled_reports_and_survives_errors(db, tmp_path, monkeypa
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
     monkeypatch.delenv("POLESTAR_VIN", raising=False)
     monkeypatch.delenv("BACKUP_DIR", raising=False)
-    monkeypatch.delenv("HEARTBEAT_URL", raising=False)
-    monkeypatch.delenv("NOTIFY_URL", raising=False)
+    monkeypatch.delenv("ALERTS_HEARTBEAT_URL", raising=False)
+    monkeypatch.delenv("ALERTS_NOTIFY_URL", raising=False)
 
     calls = []
 
@@ -325,3 +325,53 @@ def test_run_checks_scheduled_reports_and_survives_errors(db, tmp_path, monkeypa
     with pytest.raises(StopIteration):
         collect.run(FakeClient({}), db)
     assert calls == [True, True]
+
+
+def test_db_path_precedence(tmp_path, monkeypatch):
+    cfg_path = tmp_path / "c.toml"
+    cfg_path.write_text('db_path = "from-toml.db"\n')
+    monkeypatch.setattr(collect, "DB_PATH", None)
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
+    monkeypatch.delenv("DB_PATH", raising=False)
+    assert collect.db_path() == "data/telemetry.db"
+
+    monkeypatch.setenv("CONFIG_PATH", str(cfg_path))
+    assert collect.db_path() == "from-toml.db"
+
+    monkeypatch.setenv("DB_PATH", "from-env.db")
+    assert collect.db_path() == "from-env.db"
+
+
+def test_run_backup_uses_toml_config_and_respects_keep_zero(db, tmp_path, monkeypatch):
+    db_file = tmp_path / "live.db"
+    connect(str(db_file)).close()
+    backup_dir = tmp_path / "bkp"
+    cfg_path = tmp_path / "c.toml"
+    cfg_path.write_text(f"""
+db_path = "{db_file}"
+[backup]
+dir = "{backup_dir}"
+keep = 1
+interval_hours = 24
+""")
+    monkeypatch.setattr(collect, "DB_PATH", None)
+    monkeypatch.setenv("CONFIG_PATH", str(cfg_path))
+    monkeypatch.delenv("DB_PATH", raising=False)
+    monkeypatch.delenv("BACKUP_DIR", raising=False)
+    monkeypatch.delenv("BACKUP_KEEP", raising=False)
+    monkeypatch.delenv("BACKUP_INTERVAL_HOURS", raising=False)
+    monkeypatch.delenv("ALERTS_HEARTBEAT_URL", raising=False)
+    monkeypatch.delenv("ALERTS_NOTIFY_URL", raising=False)
+
+    monkeypatch.setattr(collect.time, "sleep", lambda _: (_ for _ in ()).throw(StopIteration))
+    with pytest.raises(StopIteration):
+        collect.run(FakeClient({}), db)
+    assert len(list(backup_dir.glob("telemetry-*.db.gz"))) == 1
+
+    # BACKUP_KEEP=0 in env overrides TOML keep = 1 and disables creating another backup.
+    bkp_env = tmp_path / "bkp-env"
+    monkeypatch.setenv("BACKUP_DIR", str(bkp_env))
+    monkeypatch.setenv("BACKUP_KEEP", "0")
+    with pytest.raises(StopIteration):
+        collect.run(FakeClient({}), db)
+    assert not bkp_env.exists()

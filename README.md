@@ -67,14 +67,14 @@ Download `docker-compose.yml` and `.env.example` (or clone the repo), fill in `.
 curl -fsSLO https://raw.githubusercontent.com/lalten/polestar-telemetry/main/docker-compose.yml
 curl -fsSLO https://raw.githubusercontent.com/lalten/polestar-telemetry/main/.env.example
 mv .env.example .env && chmod 600 .env
-# edit .env and set APP_ID, SECRET and ACCOUNT_ID
+# edit .env and set POLESTAR_APP_ID, POLESTAR_SECRET and POLESTAR_ACCOUNT_ID
 docker compose up -d
 ```
 
 Open <http://127.0.0.1:8501>. The first data appears after the first poll (up to 5 minutes).
 
 - **Storage and permissions:** defaults to the named volume `telemetry`; set `DATA_DIR`, `PUID` and `PGID` for a host directory—see [Deployment](docs/deployment.md#storage-and-permissions).
-- **No LLM API key?** Set `REPORT_ENABLED=false` (or `[report] enabled = false` in `/data/config.toml`) to hide the Report tab. To enable reports, set one of `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `MISTRAL_API_KEY` or `XAI_API_KEY` in `.env`.
+- **No LLM API key?** Set `REPORT_ENABLED=false` (or `[report] enabled = false` in `/data/config.toml`) to hide the Report tab. To enable reports, set one of `REPORT_ANTHROPIC_API_KEY`, `REPORT_OPENAI_API_KEY`, `REPORT_GEMINI_API_KEY`, `REPORT_MISTRAL_API_KEY` or `REPORT_XAI_API_KEY` (in `.env` or under `[report]` in `config.toml`).
 - **Prices, locations, time zone:** optionally place [`config.example.toml`](config.example.toml) at `/data/config.toml` inside the volume (or host folder); changes apply without a restart.
 - **Reach it from your phone or add a login:** see [Deployment](docs/deployment.md#access-and-the-login-page).
 - **Update:** `docker compose pull && docker compose up -d`.
@@ -107,7 +107,7 @@ mise run app                        # dashboard on http://localhost:8501
 3. Optional import of HV battery SoH and cell data from `request_rvdc` exports (the export files and UDS format are documented in [Data exports](docs/data-export.md)).
 4. Saved charge locations: the API endpoint exists but returns 404 for this car, so there is nothing to import yet.
 5. A step-by-step guide to getting API access, with portal screenshots: the links and values are documented under Credentials, but the portal's own screens (registering, creating the credential, where each value is shown) are not described yet.
-6. Full multi-VIN support: vehicle selector in the dashboard and per-VIN reports and manual costs (today `vin` / `POLESTAR_VIN` isolates one car).
+6. Full multi-VIN support: vehicle selector in the dashboard and per-VIN reports and manual costs (today `[polestar] vin` / `POLESTAR_VIN` isolates one car).
 
 ## License
 

@@ -5,7 +5,6 @@
 This is the time of the last poll that fetched anything, not the newest event: a parked car can send no
 new events for hours while the collector is healthy."""
 import argparse
-import os
 import sys
 import time
 
@@ -22,9 +21,9 @@ def age_seconds(db, now=None):
 
 
 def notify(title, message, url=None, http=None):
-    """Print to stderr and, when NOTIFY_URL (or `url`) is set, POST ntfy-style. Never pass DB data."""
+    """Print to stderr and, when ALERTS_NOTIFY_URL / [alerts] notify_url (or `url`) is set, POST ntfy-style. Never pass DB data."""
     print(f"{title}: {message}", file=sys.stderr, flush=True)
-    target = os.environ.get("NOTIFY_URL", "") if url is None else url
+    target = (config.load()["alerts"]["notify_url"] or "") if url is None else url
     if not target:
         return
     try:
@@ -51,11 +50,12 @@ def ping_heartbeat(url, suffix="", http=None):
 
 
 def check_and_notify(db, cfg, was_stale=False, heartbeat_url=None, notify_url=None, now=None, http=None):
-    """Check poll freshness, ping HEARTBEAT_URL, and notify on stale/recovery transitions.
+    """Check poll freshness, ping ALERTS_HEARTBEAT_URL / [alerts] heartbeat_url, and notify on stale/recovery transitions.
 
     Returns the new `stale` boolean state. Before the first successful poll, does nothing."""
-    hb = os.environ.get("HEARTBEAT_URL", "") if heartbeat_url is None else heartbeat_url
-    n_url = os.environ.get("NOTIFY_URL", "") if notify_url is None else notify_url
+    alerts = cfg.get("alerts", {})
+    hb = (alerts.get("heartbeat_url") or "") if heartbeat_url is None else heartbeat_url
+    n_url = (alerts.get("notify_url") or "") if notify_url is None else notify_url
     age = age_seconds(db, now=now)
     if age is None:
         return was_stale
@@ -76,17 +76,18 @@ def check_and_notify(db, cfg, was_stale=False, heartbeat_url=None, notify_url=No
 
 
 def main():
-    from .collect import DB_PATH, connect
+    from . import collect
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="exit 0 if healthy or before first poll, else 1")
     args = ap.parse_args()
 
-    age = age_seconds(connect(DB_PATH))
+    cfg = config.load()
+    age = age_seconds(collect.connect(collect.db_path(cfg)))
     if args.check:
         if age is None:
             sys.exit(0)
-        limit_h = config.load()["alerts"]["stale_hours"]
+        limit_h = cfg["alerts"]["stale_hours"]
         sys.exit(0 if age <= limit_h * 3600 else 1)
     print("none" if age is None else age)
 

@@ -9,11 +9,12 @@ from polestar.client import VEHICLES_TTL, PolestarClient, parse_retry_after
 
 
 @pytest.fixture
-def make(monkeypatch):
+def make(tmp_path, monkeypatch):
     """A client over a scripted fake transport: `script(request)` returns the response. No network, no .env."""
     monkeypatch.setattr(client_mod, "load_dotenv", lambda: None)
-    monkeypatch.delenv("ACCOUNT_ID", raising=False)
-    monkeypatch.delenv("POLESTAR_VIN", raising=False)
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
+    for var in ("POLESTAR_APP_ID", "POLESTAR_SECRET", "POLESTAR_ACCOUNT_ID", "POLESTAR_M2M_ENDPOINT", "POLESTAR_VIN"):
+        monkeypatch.delenv(var, raising=False)
     sleeps = []
     monkeypatch.setattr(client_mod.time, "sleep", sleeps.append)
 
@@ -122,13 +123,22 @@ def test_vehicles_does_not_cache_empty_list(make):
     assert len(gets(calls)) == 2
 
 
-def test_polestar_vin_skips_vehicles_endpoint(make, monkeypatch):
-    monkeypatch.setenv("POLESTAR_VIN", " VIN1 ")
+def test_polestar_vin_skips_vehicles_endpoint(make, tmp_path, monkeypatch):
+    cfg = tmp_path / "c.toml"
+    cfg.write_text('[polestar]\nvin = "TOMLVIN"\n')
+    monkeypatch.setenv("CONFIG_PATH", str(cfg))
     c, calls, _ = make(lambda r: httpx.Response(500, json={}))
+    # Re-apply config path because `make` sets it to missing.toml.
+    monkeypatch.setenv("CONFIG_PATH", str(cfg))
+    assert c.vehicles() == {"data": ["TOMLVIN"]}
+    assert calls == []
+
+    monkeypatch.setenv("POLESTAR_VIN", " VIN1 ")
     assert c.vehicles() == {"data": ["VIN1"]}
     assert calls == []
 
     monkeypatch.setenv("POLESTAR_VIN", "   ")
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
     c, calls, _ = make(lambda r: httpx.Response(200, json={"data": ["VIN3"]}))
     assert c.vehicles() == {"data": ["VIN3"]}
     assert [r.url.path for r in gets(calls)] == ["/v1/vehicles"]
@@ -154,12 +164,45 @@ def test_gives_up_after_three_server_errors(make):
     assert len(gets(calls)) == 3
 
 
-def test_defaults_endpoint_and_empty_account_id(monkeypatch):
+def test_defaults_endpoint_and_empty_account_id(tmp_path, monkeypatch):
     monkeypatch.setattr(client_mod, "load_dotenv", lambda: None)
-    monkeypatch.delenv("M2M_ENDPOINT", raising=False)
-    monkeypatch.setenv("APP_ID", "my-app")
-    monkeypatch.setenv("SECRET", "my-secret")
-    monkeypatch.setenv("ACCOUNT_ID", "")
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
+    monkeypatch.delenv("POLESTAR_M2M_ENDPOINT", raising=False)
+    monkeypatch.setenv("POLESTAR_APP_ID", "my-app")
+    monkeypatch.setenv("POLESTAR_SECRET", "my-secret")
+    monkeypatch.setenv("POLESTAR_ACCOUNT_ID", "")
     c = PolestarClient(http=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={}))))
     assert c.base == "https://pc-api.polestar.com/eu-north-1/data-portal/m2m"
     assert c.account_id == "my-app"
+
+
+def test_credentials_from_toml_and_env_override_and_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(client_mod, "load_dotenv", lambda: None)
+    for var in ("POLESTAR_APP_ID", "POLESTAR_SECRET", "POLESTAR_ACCOUNT_ID", "POLESTAR_M2M_ENDPOINT"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
+    with pytest.raises(ValueError, match="POLESTAR_APP_ID"):
+        PolestarClient(http=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={}))))
+
+    cfg = tmp_path / "c.toml"
+    cfg.write_text("""
+[polestar]
+app_id = "toml-app"
+secret = "toml-secret"
+account_id = "toml-acct"
+m2m_endpoint = "https://toml.example/m2m/token"
+""")
+    monkeypatch.setenv("CONFIG_PATH", str(cfg))
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})))
+    c = PolestarClient(http=http)
+    assert (c.base, c.client_id, c.secret, c.account_id) == (
+        "https://toml.example/m2m", "toml-app", "toml-secret", "toml-acct"
+    )
+
+    monkeypatch.setenv("POLESTAR_APP_ID", "env-app")
+    monkeypatch.setenv("POLESTAR_ACCOUNT_ID", "env-acct")
+    monkeypatch.setenv("POLESTAR_M2M_ENDPOINT", "https://env.example/m2m")
+    c2 = PolestarClient(http=http)
+    assert (c2.base, c2.client_id, c2.secret, c2.account_id) == (
+        "https://env.example/m2m", "env-app", "toml-secret", "env-acct"
+    )

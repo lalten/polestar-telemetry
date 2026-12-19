@@ -2,6 +2,7 @@ import datetime as dt
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import pytest
 
 from polestar import derive
 
@@ -232,6 +233,20 @@ def test_battery_kwh_argument_scales_energy_without_touching_the_module_default(
     assert derive.BATTERY_KWH == default
 
 
+def test_battery_kwh_reads_toml_and_env_precedence(tmp_path, monkeypatch):
+    o = pd.DataFrame({"time": ts(0, 10), "odometerMeters": [0, 10_000]})
+    b = pd.DataFrame({"time": ts(0, 10), "batteryChargeLevelPercentage": [80, 70]})
+    cfg = tmp_path / "c.toml"
+    cfg.write_text("battery_kwh = 60\n")
+    monkeypatch.setattr(derive, "BATTERY_KWH", 78.0)
+    monkeypatch.setenv("CONFIG_PATH", str(cfg))
+    monkeypatch.delenv("BATTERY_KWH", raising=False)
+    assert derive.trips(o, b).loc[0, "kwh"] == pytest.approx(6.0)
+
+    monkeypatch.setenv("BATTERY_KWH", "100")
+    assert derive.trips(o, b).loc[0, "kwh"] == pytest.approx(10.0)
+
+
 def test_odometer_fallback_keeps_first_moving_reading_after_gap():
     b = bat([0], [80])
     single = derive.trips(odo([0, 60], [100_000, 115_000]), b)
@@ -256,7 +271,7 @@ def test_load_isolates_vins_and_uses_snapshots_ts(tmp_path, monkeypatch):
     assert derive.load(db, "battery")["batteryChargeLevelPercentage"].tolist() == [80]
     assert derive.load(db, "battery", vin=vin_b)["batteryChargeLevelPercentage"].tolist() == [40]
     cfg = tmp_path / "c.toml"
-    cfg.write_text(f'vin = "{vin_b}"\n')
+    cfg.write_text(f'[polestar]\nvin = "{vin_b}"\n')
     monkeypatch.setenv("CONFIG_PATH", str(cfg))
     assert derive.load(db, "battery")["batteryChargeLevelPercentage"].tolist() == [40]
     monkeypatch.setenv("POLESTAR_VIN", vin_a)

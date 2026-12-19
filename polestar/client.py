@@ -1,12 +1,13 @@
 """Minimal Polestar Data Portal M2M client: cached token + telemetry GETs."""
 import math
-import os
 import time
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 
 import httpx
 from dotenv import load_dotenv
+
+from . import config
 
 TELEMETRY = (
     "battery", "odometer", "location", "availability",
@@ -47,16 +48,22 @@ def parse_retry_after(value, now=None):
     return max(0.0, dt.timestamp() - (time.time() if now is None else now))
 
 
-DEFAULT_ENDPOINT = "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token"
+DEFAULT_ENDPOINT = config.DEFAULT_M2M_ENDPOINT
 
 
 class PolestarClient:
-    def __init__(self, base_url=None, client_id=None, secret=None, http=None):
+    def __init__(self, base_url=None, client_id=None, secret=None, http=None, account_id=None, cfg=None):
         load_dotenv()
-        self.base = (base_url or os.environ.get("M2M_ENDPOINT") or DEFAULT_ENDPOINT).rstrip("/").removesuffix("/token")
-        self.client_id = client_id or os.environ["APP_ID"]
-        self.secret = secret or os.environ["SECRET"]
-        self.account_id = os.environ.get("ACCOUNT_ID") or self.client_id
+        pcfg = (cfg if cfg is not None else config.load())["polestar"]
+        self.base = (base_url or pcfg["m2m_endpoint"] or DEFAULT_ENDPOINT).rstrip("/").removesuffix("/token")
+        self.client_id = client_id or pcfg["app_id"]
+        self.secret = secret or pcfg["secret"]
+        if not self.client_id or not self.secret:
+            raise ValueError(
+                "missing Polestar API credentials: set POLESTAR_APP_ID and POLESTAR_SECRET "
+                "(or [polestar] app_id and secret in config.toml)"
+            )
+        self.account_id = account_id or pcfg["account_id"] or self.client_id
         self.http = http or httpx.Client(timeout=30)
         self._token = None
         self._expires = 0.0
@@ -93,7 +100,7 @@ class PolestarClient:
             return r.json()
 
     def vehicles(self):
-        vin = os.environ.get("POLESTAR_VIN", "").strip()
+        vin = config.load()["vin"]
         if vin:
             return {"data": [vin]}
         if self._vehicles is not None and time.time() < self._vehicles_expires:
