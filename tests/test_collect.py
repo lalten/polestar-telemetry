@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import format_datetime
 
 import httpx
@@ -291,7 +291,7 @@ def test_run_respects_retry_after_and_backs_off_across_cycles(db, tmp_path, monk
     monkeypatch.delenv("ALERTS_HEARTBEAT_URL", raising=False)
     monkeypatch.delenv("ALERTS_NOTIFY_URL", raising=False)
     now = 1_700_000_000.0
-    http_date = format_datetime(datetime.fromtimestamp(now + 950, tz=timezone.utc), usegmt=True)
+    http_date = format_datetime(datetime.fromtimestamp(now + 950, tz=UTC), usegmt=True)
     monkeypatch.setattr(client_mod.time, "time", lambda: now)
 
     steps = iter(

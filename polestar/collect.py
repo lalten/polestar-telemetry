@@ -6,7 +6,7 @@ import json
 import os
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 
@@ -242,7 +242,7 @@ def run(client, db, interval=None, interval_active=None, once=False):
         cfg = config.load()  # re-read each cycle so edits apply without a restart
         idle = interval or cfg["interval"]
         active = interval_active or cfg["interval_active"]
-        stamp = datetime.now(timezone.utc).strftime("%H:%M:%S")
+        stamp = datetime.now(UTC).strftime("%H:%M:%S")
         wait = None
         try:
             print(stamp, "new rows:", collect_once(client, db), flush=True)

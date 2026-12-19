@@ -2,7 +2,7 @@
 
 import math
 import time
-from datetime import timezone
+from datetime import UTC
 from email.utils import parsedate_to_datetime
 
 import httpx
@@ -62,7 +62,7 @@ def parse_retry_after(value, now=None):
     except (TypeError, ValueError, IndexError):
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return max(0.0, dt.timestamp() - (time.time() if now is None else now))
 
 

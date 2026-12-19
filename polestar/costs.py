@@ -23,7 +23,7 @@ def set_cost(db, start_ts, cost):
         raise ValueError("cost must be a number of 0 or more")
     db.execute(
         "INSERT OR REPLACE INTO session_costs (start_ts, cost, updated_at) VALUES (?,?,?)",
-        (int(start_ts), cost, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")),
+        (int(start_ts), cost, dt.datetime.now(dt.UTC).isoformat(timespec="seconds")),
     )
     db.commit()
 
@@ -52,7 +52,7 @@ def set_location(db, start_ts, name):
         raise ValueError(f"the location can have at most {MAX_LOCATION} characters")
     db.execute(
         "INSERT OR REPLACE INTO session_locations (start_ts, location, updated_at) VALUES (?,?,?)",
-        (int(start_ts), name, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")),
+        (int(start_ts), name, dt.datetime.now(dt.UTC).isoformat(timespec="seconds")),
     )
     db.commit()
 

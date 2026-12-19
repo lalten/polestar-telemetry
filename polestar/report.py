@@ -113,7 +113,7 @@ def store(db, week, markdown, week_stats, model):
         "INSERT OR REPLACE INTO reports (week, created_at, model, markdown, stats) VALUES (?,?,?,?,?)",
         (
             week,
-            dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+            dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
             model,
             markdown.strip(),
             json.dumps(week_stats),
@@ -128,7 +128,7 @@ def record_failure(db, week, error):
     stats.kind_of(week)
     db.execute(
         "INSERT OR REPLACE INTO report_failures (week, failed_at, error) VALUES (?,?,?)",
-        (week, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), error.strip()[:300]),
+        (week, dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), error.strip()[:300]),
     )
     db.commit()
 
@@ -148,7 +148,7 @@ def latest_failure(db, kind=None):
         "WHERE week NOT IN (SELECT week FROM reports) ORDER BY failed_at DESC"
     ).fetchall()
     row = next((r for r in rows if _of_kind(r[0], kind)), None)
-    return dict(zip(("week", "failed_at", "error"), row)) if row else None
+    return dict(zip(("week", "failed_at", "error"), row, strict=True)) if row else None
 
 
 def list_reports(db, kind=None):
@@ -190,7 +190,7 @@ def due(db, now):
 
 def get(db, week):
     row = db.execute("SELECT week, created_at, model, markdown, stats FROM reports WHERE week = ?", (week,)).fetchone()
-    return dict(zip(("week", "created_at", "model", "markdown", "stats"), row)) if row else None
+    return dict(zip(("week", "created_at", "model", "markdown", "stats"), row, strict=True)) if row else None
 
 
 def _api_key(provider, rcfg):
@@ -400,7 +400,7 @@ def effective_schedule(db):
 def set_schedule(db, enabled, cadence):
     """Store the automatic report schedule cadence while preserving `last_run_date`."""
     parsed = _parse_cadence(cadence)
-    ts = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    ts = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     db.execute(
         "INSERT INTO report_schedule (id, enabled, cadence, updated_at) VALUES (1, ?, ?, ?) "
         "ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, cadence = excluded.cadence, "

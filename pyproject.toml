@@ -23,7 +23,18 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E9", "F", "I"]
+select = ["E9", "F", "I", "B", "UP"]
+
+[tool.typos.files]
+extend-exclude = [
+    "api.json",
+    "uv.lock",
+    "static/OFL.txt",
+]
+
+[tool.typos.default.extend-words]
+tou = "tou"
+mis = "mis"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

@@ -8,7 +8,7 @@ c = PolestarClient()
 try:
     vs = c.vehicles()
 except httpx.HTTPStatusError as e:
-    raise SystemExit(f"vehicles: HTTP {e.response.status_code} {e.response.text[:200]}")
+    raise SystemExit(f"vehicles: HTTP {e.response.status_code} {e.response.text[:200]}") from None
 print("vehicles response keys:", list(vs) if isinstance(vs, dict) else type(vs))
 vins = vs.get("vins") or vs.get("data") or [] if isinstance(vs, dict) else vs
 print("vehicle count:", len(vins))
