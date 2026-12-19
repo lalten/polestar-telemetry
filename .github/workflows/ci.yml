@@ -46,18 +46,13 @@ jobs:
           tags: polestar-telemetry:ci
           cache-from: type=gha
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=min,ignore-error=true' || '' }}
-      - name: The dashboard starts and reports healthy
-        run: |
-          docker run -d --name app -p 8501:8501 polestar-telemetry:ci
-          for i in $(seq 1 30); do
-            curl -fsS http://127.0.0.1:8501/_stcore/health && exit 0
-            sleep 2
-          done
-          docker logs app; exit 1
-      - name: The collector entry point imports
-        run: |
-          docker run --rm polestar-telemetry:ci python -c "import polestar.collect, polestar.report, polestar.backup, polestar.freshness"
-          docker run --rm polestar-telemetry:ci python -m polestar.freshness --check
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --frozen
+      - name: Run Docker Compose E2E tests
+        run: uv run pytest -m e2e -n 0 -v
 
   publish:
     needs: [test, lint, image]

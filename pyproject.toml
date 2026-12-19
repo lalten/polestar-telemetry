@@ -27,7 +27,8 @@ select = ["E9", "F", "I"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-addopts = ["-n", "auto", "--dist", "worksteal"]
+addopts = ["-n", "auto", "--dist", "worksteal", "-m", "not e2e"]
+markers = ["e2e: Docker Compose end-to-end tests (require built image and Docker)"]
 
 [tool.uv]
 environments = [
