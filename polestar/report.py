@@ -5,7 +5,7 @@ see stats.py).
 
 Typical flows:
   local:     python -m polestar.report --generate [--period ID]   (reads API key from .env / environment / config.toml)
-  scheduled: polestar.collect runs maybe_run_scheduled() daily using the SQLite report_schedule table (default 08:15)
+  scheduled: polestar.collect runs maybe_run_scheduled() at 00:00 at the start of the configured cadence (default weekly)
   manual:    admin-gated Report tab in the dashboard, or python -m polestar.report --generate --period ID."""
 import argparse
 import datetime as dt
@@ -336,46 +336,67 @@ def has_api_key(cfg=None):
     return any(_api_key(name, rcfg) for name in PROVIDERS)
 
 
-DEFAULT_SCHEDULE_TIME = "08:15"
+SCHEDULE_CADENCES = ("daily", "weekly", "monthly", "quarterly", "yearly")
+DEFAULT_SCHEDULE_CADENCE = "weekly"
+SCHEDULE_DESC = {
+    "daily": "Daily at 00:00",
+    "weekly": "Weekly · Mondays at 00:00",
+    "monthly": "Monthly · 1st of each month at 00:00",
+    "quarterly": "Quarterly · 1st of each quarter at 00:00",
+    "yearly": "Yearly · 1 Jan at 00:00",
+}
+SCHEDULE_WHEN = {
+    "daily": "daily at 00:00",
+    "weekly": "every Monday at 00:00",
+    "monthly": "on the 1st of each month at 00:00",
+    "quarterly": "on the 1st of each quarter at 00:00",
+    "yearly": "on 1 Jan at 00:00",
+}
+_CADENCE_TO_KIND = {"weekly": "week", "monthly": "month", "quarterly": "quarter", "yearly": "year"}
 
 
-def _parse_time(val):
-    """Parse a daily report time as 'HH:MM' (00:00-23:59)."""
+def _parse_cadence(val):
+    """Parse a report schedule cadence (daily/weekly/monthly/quarterly/yearly)."""
     if isinstance(val, str):
-        parts = val.strip().split(":")
-        if (
-            len(parts) == 2
-            and len(parts[0]) in (1, 2)
-            and len(parts[1]) == 2
-            and parts[0].isascii()
-            and parts[1].isascii()
-            and parts[0].isdigit()
-            and parts[1].isdigit()
-        ):
-            h, m = int(parts[0]), int(parts[1])
-            if 0 <= h <= 23 and 0 <= m <= 59:
-                return f"{h:02d}:{m:02d}"
-    raise ValueError(f"invalid report schedule: {val!r}; expected HH:MM")
+        norm = val.strip().lower()
+        if norm in SCHEDULE_CADENCES:
+            return norm
+    raise ValueError(f"invalid report schedule: {val!r}; expected one of {', '.join(SCHEDULE_CADENCES)}")
+
+
+def schedule_interval_start(cadence, day):
+    """Local start date of the schedule interval containing `day`."""
+    if cadence == "daily":
+        return day
+    return stats.bounds(stats.period_id(_CADENCE_TO_KIND[cadence], day))[1]
+
+
+def next_schedule_on_or_after(cadence, day):
+    """Earliest local date on or after `day` when `cadence` runs."""
+    if cadence == "daily":
+        return day
+    _, start, end = stats.bounds(stats.period_id(_CADENCE_TO_KIND[cadence], day))
+    return start if start == day else end
 
 
 def effective_schedule(db):
-    """Return {'enabled': bool, 'time': 'HH:MM', 'last_run_date': str | None}."""
+    """Return {'enabled': bool, 'cadence': str, 'last_run_date': str | None}."""
     row = db.execute(
-        "SELECT enabled, run_time, last_run_date FROM report_schedule WHERE id = 1"
+        "SELECT enabled, cadence, last_run_date FROM report_schedule WHERE id = 1"
     ).fetchone()
-    enabled_val, run_time, last_run = row if row else (None, None, None)
+    enabled_val, cadence_val, last_run = row if row else (None, None, None)
     enabled = True if enabled_val is None else bool(enabled_val)
-    time_str = run_time or DEFAULT_SCHEDULE_TIME
-    return {"enabled": enabled, "time": time_str, "last_run_date": last_run}
+    cadence = cadence_val if cadence_val in SCHEDULE_CADENCES else DEFAULT_SCHEDULE_CADENCE
+    return {"enabled": enabled, "cadence": cadence, "last_run_date": last_run}
 
 
-def set_schedule(db, enabled, run_time):
-    """Store the daily automatic report schedule while preserving `last_run_date`."""
-    parsed = _parse_time(run_time)
+def set_schedule(db, enabled, cadence):
+    """Store the automatic report schedule cadence while preserving `last_run_date`."""
+    parsed = _parse_cadence(cadence)
     ts = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     db.execute(
-        "INSERT INTO report_schedule (id, enabled, run_time, updated_at) VALUES (1, ?, ?, ?) "
-        "ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, run_time = excluded.run_time, "
+        "INSERT INTO report_schedule (id, enabled, cadence, updated_at) VALUES (1, ?, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, cadence = excluded.cadence, "
         "updated_at = excluded.updated_at",
         (int(bool(enabled)), parsed, ts),
     )
@@ -393,7 +414,7 @@ def record_schedule_run(db, local_date):
 
 
 def maybe_run_scheduled(db, cfg=None, now=None, notify=None, http=None):
-    """Run due reports at most once per local day at or after the scheduled time.
+    """Run due reports at most once per scheduled interval, starting at 00:00 local time.
 
     Silently skips when reports are disabled, scheduling is off, or no LLM API key is set.
     Notifies (never with database data) on provider or generation errors."""
@@ -404,10 +425,8 @@ def maybe_run_scheduled(db, cfg=None, now=None, notify=None, http=None):
     if not sched["enabled"]:
         return None
     now = now or dt.datetime.now(ZoneInfo(cfg["report"]["timezone"]))
-    hh, mm = (int(x) for x in sched["time"].split(":"))
-    if (now.hour, now.minute) < (hh, mm):
-        return None
-    if sched["last_run_date"] == now.date().isoformat():
+    interval_start = schedule_interval_start(sched["cadence"], now.date())
+    if sched["last_run_date"] and sched["last_run_date"] >= interval_start.isoformat():
         return None
     if not has_api_key(cfg=cfg):
         return None

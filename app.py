@@ -333,31 +333,33 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                 st.caption(note)
         with st.container(border=True):
             sched = report.effective_schedule(rdb)
-            h, m = (int(x) for x in sched["time"].split(":"))
             if "report_sched_enabled" not in st.session_state:
                 st.session_state["report_sched_enabled"] = sched["enabled"]
-                st.session_state["report_sched_time"] = dt.time(h, m)
+            if st.session_state.get("report_sched_cadence") not in report.SCHEDULE_CADENCES:
+                st.session_state["report_sched_cadence"] = sched["cadence"]
             auto_on = st.toggle(
                 "Run due reports automatically",
                 key="report_sched_enabled",
-                help="The collector checks once a day after this local time and writes any newly ended period that has data.",
+                help="The collector checks at 00:00 at the start of each interval and writes any newly ended period that has data.",
             )
             s1, s2 = st.columns([2, 1], vertical_alignment="bottom")
-            run_t = s1.time_input(
-                f"Daily check ({cfg['report']['timezone']})",
-                step=900,
-                key="report_sched_time",
+            cadence = s1.segmented_control(
+                f"Schedule ({cfg['report']['timezone']})",
+                list(report.SCHEDULE_CADENCES),
+                format_func=str.capitalize,
+                required=True,
+                key="report_sched_cadence",
                 disabled=not auto_on,
             )
             if s2.button("Save schedule", key="report_sched_save", width="stretch") and auth.can_edit(DB_PATH):
-                report.set_schedule(rdb, auto_on, f"{run_t.hour:02d}:{run_t.minute:02d}")
-                msg = (f"Automatic reports set to {run_t.hour:02d}:{run_t.minute:02d} ({cfg['report']['timezone']})."
+                report.set_schedule(rdb, auto_on, cadence)
+                msg = (f"Automatic reports set to {report.SCHEDULE_DESC[cadence]} ({cfg['report']['timezone']})."
                        if auto_on else "Automatic reports turned off.")
                 st.session_state["report_notice"] = ("success", msg)
                 st.rerun()
             checked = f" · last checked {sched['last_run_date']}" if sched["last_run_date"] else ""
             if sched["enabled"]:
-                st.caption(f"Daily at {sched['time']} {cfg['report']['timezone']}{checked}. Applies on the next collector poll.")
+                st.caption(f"{report.SCHEDULE_DESC[sched['cadence']]} {cfg['report']['timezone']}{checked}. Applies on the next collector poll.")
             else:
                 st.caption(f"Automatic reports are off{checked}. Applies on the next collector poll.")
 
@@ -388,7 +390,7 @@ if REPORT_ON:
                 if not shown:
                     cfg_r = config.load()
                     sched = report.effective_schedule(rdb)
-                    base = (f"No report yet. The collector checks daily at {sched['time']} ({cfg_r['report']['timezone']}) "
+                    base = (f"No report yet. The collector checks {report.SCHEDULE_WHEN[sched['cadence']]} ({cfg_r['report']['timezone']}) "
                             "and writes each weekly, monthly, quarterly and yearly report once it ends"
                             if sched["enabled"] else "No report yet. Automatic report scheduling is off")
                     hint = "; generate one below." if IS_ADMIN else "."
@@ -406,7 +408,8 @@ if REPORT_ON:
                     cfg_r = config.load()
                     sched = report.effective_schedule(rdb)
                     ends = stats.bounds(stats.period_id(kind, now_local.date()))[2]
-                    base = (f"No {ADJ[kind]} report yet. The first is written on {ends:%-d %b %Y}, once the current {kind} ends"
+                    when = report.next_schedule_on_or_after(sched["cadence"], ends)
+                    base = (f"No {ADJ[kind]} report yet. The first is written on {when:%-d %b %Y}, once the current {kind} ends"
                             if sched["enabled"] else f"No {ADJ[kind]} report yet. Automatic report scheduling is off")
                     hint = "; generate one below." if IS_ADMIN else "."
                     empty(base + hint, ":material/auto_awesome:")
