@@ -294,7 +294,7 @@ def set_setting(db, key, value):
 def set_many(db, items):
     """Validate all items first, then persist them atomically."""
     validated = {key: validate_value(key, value) for key, value in items.items()}
-    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    now = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     rows = [(key, json.dumps(val, ensure_ascii=False), now) for key, val in validated.items()]
     with db:
         db.executemany(

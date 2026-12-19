@@ -251,6 +251,16 @@ def run(client, db, interval=None, interval_active=None, once=False):
         idle = interval or cfg["interval"]
         active = interval_active or cfg["interval_active"]
         stamp = datetime.now(UTC).strftime("%H:%M:%S")
+        if hasattr(client, "configured") and not client.configured:
+            msg = (
+                "missing Polestar API credentials: set POLESTAR_APP_ID and POLESTAR_SECRET "
+                "(or configure them in the dashboard Settings tab)"
+            )
+            if once:
+                raise ValueError(msg)
+            print(stamp, "waiting for credentials:", msg, flush=True)
+            time.sleep(idle)
+            continue
         wait = None
         try:
             print(stamp, "new rows:", collect_once(client, db), flush=True)
