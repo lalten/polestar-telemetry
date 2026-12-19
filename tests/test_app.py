@@ -27,6 +27,12 @@ def app(demo_db, monkeypatch):
     monkeypatch.setenv("CONFIG_PATH", str(Path(__file__).parent.parent / "demo" / "config.toml"))
     monkeypatch.delenv("POLESTAR_MOCK", raising=False)
     monkeypatch.setenv("ADMIN_PASSWORD", "s3cret")
+    monkeypatch.setattr(report, "load_dotenv", lambda: None)
+    for var in (
+        "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+        "MISTRAL_API_KEY", "XAI_API_KEY", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL",
+    ):
+        monkeypatch.delenv(var, raising=False)
     admin._fails.clear()
     return AppTest.from_file(str(Path(__file__).parent.parent / "app.py"), default_timeout=120)
 
@@ -284,3 +290,123 @@ def test_air_tab_with_aqi_only_readings_renders_cleanly(app, tmp_path, monkeypat
     assert any("Trends appear once a few readings are stored" in i.value for i in at.info)
     assert any(m.label == "PM2.5" and m.value == "—" for m in at.metric)
     assert any(m.label == "Car's air index" and m.value == "22" for m in at.metric)
+
+
+def _clear_reports(demo_db):
+    with collect.connect(demo_db) as db:
+        db.execute("DELETE FROM reports")
+        db.execute("DELETE FROM report_failures")
+        db.commit()
+
+
+def test_report_trigger_is_gated_by_admin_password(app, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    at = app.run()
+    assert not at.exception
+    assert not [b for b in at.button if b.label in ("Generate report", "Regenerate report", "Run due reports")]
+
+    monkeypatch.delenv("ADMIN_PASSWORD")
+    at = app.run()
+    assert not at.exception
+    assert any("Report generation from the dashboard is off" in c.value for c in at.caption)
+    assert not [b for b in at.button if b.label in ("Generate report", "Regenerate report", "Run due reports", "Unlock")]
+
+
+def test_report_trigger_without_api_key_shows_hint(app):
+    at = unlock(app.run())
+    assert not at.exception
+    assert any("no report API key found" in c.value for c in at.caption)
+    assert not [b for b in at.button if b.label in ("Generate report", "Regenerate report", "Run due reports")]
+
+
+def test_report_trigger_generates_and_switches_to_regenerate(app, demo_db, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+    calls = []
+
+    def fake_llm(prompt, provider, model, api_key, base_url=None, http=None):
+        calls.append(prompt)
+        return '{"score": 8, "reason": "Sharp summary."}' if "You grade" in prompt else "## Synthetic month\n- Smooth driving."
+
+    monkeypatch.setattr(report, "call_llm", fake_llm)
+    try:
+        at = unlock(app.run())
+        assert not at.exception
+        next(b for b in at.button if b.label == "Generate report").click().run()
+        assert not at.exception
+        assert len(calls) == 2
+        assert any("Synthetic month" in m.value for m in at.markdown)
+        assert any("Generated monthly report" in s.value for s in at.success)
+        assert [b for b in at.button if b.label == "Regenerate report"]
+        with collect.connect(demo_db) as db:
+            rows = report.list_reports(db, "month")
+            assert len(rows) == 1
+            assert report.get(db, rows[0]["week"])["score"] == 8
+    finally:
+        _clear_reports(demo_db)
+
+
+def test_report_trigger_failures_record_or_preserve(app, demo_db, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
+
+    def boom(prompt, provider, model, api_key, base_url=None, http=None):
+        raise RuntimeError("anthropic API returned HTTP 500: boom")
+
+    monkeypatch.setattr(report, "call_llm", boom)
+    try:
+        at = unlock(app.run())
+        next(b for b in at.button if b.label == "Generate report").click().run()
+        assert not at.exception
+        assert any("could not be written" in w.value and "HTTP 500" in w.value for w in at.warning)
+        with collect.connect(demo_db) as db:
+            fail = report.latest_failure(db, "month")
+            assert fail is not None
+            target = fail["week"]
+            report.store(db, target, "## Existing report", {"driving": {"trips": 1}}, "anthropic/claude-sonnet-5-5")
+
+        at = app.run()
+        assert [b for b in at.button if b.label == "Regenerate report"]
+        next(b for b in at.button if b.label == "Regenerate report").click().run()
+        assert not at.exception
+        assert any("Could not regenerate" in e.value and "existing report was kept" in e.value for e in at.error)
+        assert any("Existing report" in m.value for m in at.markdown)
+        with collect.connect(demo_db) as db:
+            assert report.get(db, target)["markdown"] == "## Existing report"
+    finally:
+        _clear_reports(demo_db)
+
+
+def test_report_trigger_keeps_report_when_grading_fails(app, demo_db, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
+
+    def fake_llm(prompt, provider, model, api_key, base_url=None, http=None):
+        return "not json" if "You grade" in prompt else "## Ungraded month\n- Good run."
+
+    monkeypatch.setattr(report, "call_llm", fake_llm)
+    try:
+        at = unlock(app.run())
+        next(b for b in at.button if b.label == "Generate report").click().run()
+        assert not at.exception
+        assert any("Ungraded month" in m.value for m in at.markdown)
+        assert any("could not grade it" in w.value for w in at.warning)
+    finally:
+        _clear_reports(demo_db)
+
+
+def test_report_trigger_all_view_runs_due_reports(app, demo_db, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "oai-key")
+
+    def fake_llm(prompt, provider, model, api_key, base_url=None, http=None):
+        return '{"score": 9, "reason": "Nice."}' if "You grade" in prompt else "## Due report\n- Solid."
+
+    monkeypatch.setattr(report, "call_llm", fake_llm)
+    try:
+        at = unlock(app.run())
+        at.segmented_control(key="period").set_value(0).run()
+        assert not at.exception
+        btn = next(b for b in at.button if b.label == "Run due reports")
+        btn.click().run()
+        assert not at.exception
+        assert any("Due report" in m.value for m in at.markdown)
+        assert any("Generated " in s.value for s in at.success)
+    finally:
+        _clear_reports(demo_db)
