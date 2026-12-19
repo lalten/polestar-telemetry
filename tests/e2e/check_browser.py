@@ -53,7 +53,7 @@ with sync_playwright() as p:
         page.goto(APP_URL)
         page.get_by_role("button", name="Sign in").click()
         page.get_by_text("267 km").wait_for(timeout=20000)
-        page.get_by_text("Parked").wait_for(timeout=5000)
+        page.get_by_text("Parked", exact=True).wait_for(timeout=5000)
         assert page.locator(".stException").count() == 0
         page.get_by_role("tab", name="Users").click()
         page.get_by_placeholder("name@example.com").fill("viewer@example.com")

@@ -83,8 +83,8 @@ services:
     restart: "no"
 
   browser:
-    image: mcr.microsoft.com/playwright/python:v1.52.0-noble
-    command: ["sh", "-c", "pip install -q --no-cache-dir playwright==1.52.0 && python /e2e/check_browser.py"]
+    build: ./tests/e2e
+    command: ["python", "/e2e/check_browser.py"]
     depends_on:
       mock:
         condition: service_healthy
