@@ -64,6 +64,16 @@ jobs:
       - name: Tear down Compose stack
         if: always()
         run: docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml down -v --remove-orphans
+      - name: Verify host bind-mount deployment
+        run: |
+          DATA_DIR=$(mktemp -d)
+          trap 'DATA_DIR="$DATA_DIR" PUID="$(id -u)" PGID="$(id -g)" docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml down -v --remove-orphans; rm -rf "$DATA_DIR"' EXIT
+          DATA_DIR="$DATA_DIR" PUID="$(id -u)" PGID="$(id -g)" \
+            docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml up -d --wait mock collector app
+          DATA_DIR="$DATA_DIR" PUID="$(id -u)" PGID="$(id -g)" \
+            docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml run --rm -T --no-deps e2e
+          test -f "$DATA_DIR/telemetry.db"
+          test -d "$DATA_DIR/backups"
 
   publish:
     needs: [test, lint, image]
