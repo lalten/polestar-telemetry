@@ -117,28 +117,3 @@ def test_report_enabled_bool_parsing_and_validation(tmp_path, monkeypatch):
     monkeypatch.setenv("REPORT_ENABLED", "maybe")
     with pytest.raises(ValueError, match="REPORT_ENABLED"):
         config.load(tmp_path / "missing.toml")
-
-
-def test_parse_schedule_and_env_override(tmp_path, monkeypatch):
-    assert config.parse_schedule("08:15") == "08:15"
-    assert config.parse_schedule("8:05") == "08:05"
-    assert config.parse_schedule(" 23:59 ") == "23:59"
-    for off in (None, False, "", "off", "FALSE", "0", "no", "none", "disabled"):
-        assert config.parse_schedule(off) is None
-    for bad in ("25:00", "12:60", "8:5", "bogus", "08:15:00", True, 815):
-        with pytest.raises(ValueError, match="invalid report schedule"):
-            config.parse_schedule(bad)
-
-    monkeypatch.delenv("REPORT_SCHEDULE", raising=False)
-    assert config.load(tmp_path / "missing.toml")["report"]["schedule"] == "08:15"
-
-    p = tmp_path / "c.toml"
-    p.write_text('[report]\nschedule = "off"\n')
-    assert config.load(p)["report"]["schedule"] is None
-
-    monkeypatch.setenv("REPORT_SCHEDULE", "")
-    assert config.load(p)["report"]["schedule"] is None
-    assert config.load(tmp_path / "missing.toml")["report"]["schedule"] == "08:15"
-
-    monkeypatch.setenv("REPORT_SCHEDULE", "9:30")
-    assert config.load(p)["report"]["schedule"] == "09:30"

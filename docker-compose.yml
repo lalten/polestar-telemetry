@@ -13,7 +13,6 @@ x-report-env: &report-env
   REPORT_PROVIDER: ${REPORT_PROVIDER:-}
   REPORT_MODEL: ${REPORT_MODEL:-}
   REPORT_BASE_URL: ${REPORT_BASE_URL:-}
-  REPORT_SCHEDULE: ${REPORT_SCHEDULE:-}
 
 services:
   collector:

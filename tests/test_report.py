@@ -12,7 +12,7 @@ VIN = "TESTVIN0123456789"
 TZ = ZoneInfo("Europe/Paris")
 KEY_VARS = (
     "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "MISTRAL_API_KEY", "XAI_API_KEY",
-    "REPORT_ENABLED", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL", "REPORT_SCHEDULE",
+    "REPORT_ENABLED", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL",
 )
 
 
@@ -490,27 +490,26 @@ def test_run_due_runs_due_and_continues_on_failure(db, monkeypatch):
     assert report.latest_failure(db)["week"] == "2026-W20"
 
 
-def test_schedule_state_helpers_preserve_last_run_and_overrides(db):
-    from polestar import config
-    cfg = config.load()
-    assert report.effective_schedule(db, cfg) == {
-        "enabled": True, "time": "08:15", "override": False, "last_run_date": None,
+def test_schedule_state_helpers_preserve_last_run(db):
+    assert report.effective_schedule(db) == {
+        "enabled": True, "time": "08:15", "last_run_date": None,
     }
     report.record_schedule_run(db, dt.date(2026, 5, 20))
-    report.set_schedule(db, False, "09:30")
-    assert report.effective_schedule(db, cfg) == {
-        "enabled": False, "time": "09:30", "override": True, "last_run_date": "2026-05-20",
+    report.set_schedule(db, False, "9:30")
+    assert report.effective_schedule(db) == {
+        "enabled": False, "time": "09:30", "last_run_date": "2026-05-20",
     }
     report.record_schedule_run(db, dt.date(2026, 5, 21))
-    assert report.effective_schedule(db, cfg) == {
-        "enabled": False, "time": "09:30", "override": True, "last_run_date": "2026-05-21",
+    assert report.effective_schedule(db) == {
+        "enabled": False, "time": "09:30", "last_run_date": "2026-05-21",
     }
-    report.clear_schedule(db)
-    assert report.effective_schedule(db, cfg) == {
-        "enabled": True, "time": "08:15", "override": False, "last_run_date": "2026-05-21",
+    report.set_schedule(db, True, " 23:59 ")
+    assert report.effective_schedule(db) == {
+        "enabled": True, "time": "23:59", "last_run_date": "2026-05-21",
     }
-    with pytest.raises(ValueError, match="invalid report schedule"):
-        report.set_schedule(db, True, "off")
+    for bad in ("off", "", None, False, True, 815, "25:00", "12:60", "8:5", "008:15", "bogus", "08:15:00"):
+        with pytest.raises(ValueError, match="invalid report schedule"):
+            report.set_schedule(db, True, bad)
 
 
 def test_maybe_run_scheduled_gates_runs_once_daily_and_notifies(db, monkeypatch):
@@ -526,15 +525,10 @@ def test_maybe_run_scheduled_gates_runs_once_daily_and_notifies(db, monkeypatch)
     assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 9, 0, tzinfo=TZ), notify=notify) is None
     monkeypatch.delenv("REPORT_ENABLED")
 
-    # Disabled via schedule = off
-    monkeypatch.setenv("REPORT_SCHEDULE", "off")
-    assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 9, 0, tzinfo=TZ), notify=notify) is None
-    monkeypatch.delenv("REPORT_SCHEDULE")
-
-    # Disabled via DB override
+    # Disabled in SQLite report_schedule
     report.set_schedule(db, False, "08:15")
     assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 9, 0, tzinfo=TZ), notify=notify) is None
-    report.clear_schedule(db)
+    report.set_schedule(db, True, "08:15")
 
     # Before scheduled time
     assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 8, 14, tzinfo=TZ), notify=notify) is None
@@ -542,7 +536,7 @@ def test_maybe_run_scheduled_gates_runs_once_daily_and_notifies(db, monkeypatch)
     # No API key: silent skip (does not notify or mark last_run_date)
     monkeypatch.delenv("OPENAI_API_KEY")
     assert report.maybe_run_scheduled(db, config.load(), now=dt.datetime(2026, 5, 20, 8, 15, tzinfo=TZ), notify=notify) is None
-    assert notes == [] and report.effective_schedule(db, config.load())["last_run_date"] is None
+    assert notes == [] and report.effective_schedule(db)["last_run_date"] is None
 
     # Misconfigured provider (two keys, no provider): notifies once and records last_run_date
     monkeypatch.setenv("OPENAI_API_KEY", "oai-key")

@@ -4,7 +4,7 @@ keyed by its period id (2026-W47, 2026-11, 2026-Q4, 2026; see stats.py).
 
 Typical flows:
   local:     python -m polestar.report --generate [--period ID]   (reads API key from .env / environment)
-  scheduled: polestar.collect runs maybe_run_scheduled() daily at REPORT_SCHEDULE / [report] schedule (or web UI override)
+  scheduled: polestar.collect runs maybe_run_scheduled() daily using the SQLite report_schedule table (default 08:15)
   manual:    admin-gated Report tab in the dashboard, or python -m polestar.report --generate --period ID."""
 import argparse
 import datetime as dt
@@ -328,25 +328,42 @@ def has_api_key():
     return any(_api_key(name) for name in PROVIDERS)
 
 
-def effective_schedule(db, cfg=None):
-    """Return {'enabled': bool, 'time': 'HH:MM', 'override': bool, 'last_run_date': str | None}."""
-    cfg = cfg if cfg is not None else config.load()
-    default_time = cfg["report"]["schedule"]
+DEFAULT_SCHEDULE_TIME = "08:15"
+
+
+def _parse_time(val):
+    """Parse a daily report time as 'HH:MM' (00:00-23:59)."""
+    if isinstance(val, str):
+        parts = val.strip().split(":")
+        if (
+            len(parts) == 2
+            and len(parts[0]) in (1, 2)
+            and len(parts[1]) == 2
+            and parts[0].isascii()
+            and parts[1].isascii()
+            and parts[0].isdigit()
+            and parts[1].isdigit()
+        ):
+            h, m = int(parts[0]), int(parts[1])
+            if 0 <= h <= 23 and 0 <= m <= 59:
+                return f"{h:02d}:{m:02d}"
+    raise ValueError(f"invalid report schedule: {val!r}; expected HH:MM")
+
+
+def effective_schedule(db):
+    """Return {'enabled': bool, 'time': 'HH:MM', 'last_run_date': str | None}."""
     row = db.execute(
         "SELECT enabled, run_time, last_run_date FROM report_schedule WHERE id = 1"
     ).fetchone()
-    ov_enabled, ov_time, last_run = row if row else (None, None, None)
-    override = ov_enabled is not None or ov_time is not None
-    enabled = (default_time is not None) if ov_enabled is None else bool(ov_enabled)
-    time_str = ov_time or default_time or config.REPORT_DEFAULTS["schedule"]
-    return {"enabled": enabled, "time": time_str, "override": override, "last_run_date": last_run}
+    enabled_val, run_time, last_run = row if row else (None, None, None)
+    enabled = True if enabled_val is None else bool(enabled_val)
+    time_str = run_time or DEFAULT_SCHEDULE_TIME
+    return {"enabled": enabled, "time": time_str, "last_run_date": last_run}
 
 
 def set_schedule(db, enabled, run_time):
-    """Store an admin schedule override while preserving `last_run_date`."""
-    parsed = config.parse_schedule(run_time)
-    if enabled and parsed is None:
-        raise ValueError(f"invalid report schedule: {run_time!r}; expected HH:MM")
+    """Store the daily automatic report schedule while preserving `last_run_date`."""
+    parsed = _parse_time(run_time)
     ts = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     db.execute(
         "INSERT INTO report_schedule (id, enabled, run_time, updated_at) VALUES (1, ?, ?, ?) "
@@ -357,16 +374,8 @@ def set_schedule(db, enabled, run_time):
     db.commit()
 
 
-def clear_schedule(db):
-    """Remove admin schedule overrides so config/env defaults apply again, preserving `last_run_date`."""
-    db.execute(
-        "UPDATE report_schedule SET enabled = NULL, run_time = NULL, updated_at = NULL WHERE id = 1"
-    )
-    db.commit()
-
-
 def record_schedule_run(db, local_date):
-    """Record the local calendar date of a scheduled check without touching overrides."""
+    """Record the local calendar date of a scheduled check without touching schedule settings."""
     db.execute(
         "INSERT INTO report_schedule (id, last_run_date) VALUES (1, ?) "
         "ON CONFLICT(id) DO UPDATE SET last_run_date = excluded.last_run_date",
@@ -383,7 +392,7 @@ def maybe_run_scheduled(db, cfg=None, now=None, notify=None, http=None):
     cfg = cfg if cfg is not None else config.load()
     if not cfg["report"]["enabled"]:
         return None
-    sched = effective_schedule(db, cfg)
+    sched = effective_schedule(db)
     if not sched["enabled"]:
         return None
     now = now or dt.datetime.now(ZoneInfo(cfg["report"]["timezone"]))
