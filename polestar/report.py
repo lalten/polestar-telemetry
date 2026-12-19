@@ -62,19 +62,19 @@ ANTHROPIC_VERSION = "2023-06-01"
 PROVIDERS = {
     "anthropic": {
         "env": ("ANTHROPIC_API_KEY",),
-        "default_model": "claude-sonnet-4-6",
+        "default_model": "claude-sonnet-5-5",
         "url": "https://api.anthropic.com/v1/messages",
         "format": "anthropic",
     },
     "openai": {
         "env": ("OPENAI_API_KEY",),
-        "default_model": "gpt-5-mini",
+        "default_model": "gpt-6.2-sol",
         "url": "https://api.openai.com/v1/chat/completions",
         "format": "openai",
     },
     "gemini": {
         "env": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
-        "default_model": "gemini-2.5-flash",
+        "default_model": "gemini-4-hydrogen",
         "url": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         "format": "gemini",
     },
@@ -86,7 +86,7 @@ PROVIDERS = {
     },
     "xai": {
         "env": ("XAI_API_KEY",),
-        "default_model": "grok-3",
+        "default_model": "grok-4.7",
         "url": "https://api.x.ai/v1/chat/completions",
         "format": "openai",
     },

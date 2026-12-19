@@ -97,7 +97,7 @@ def test_month_and_quarter_stats(db):
 
 def test_reports_are_listed_by_kind_and_due_skips_stored_ones(db):
     for pid in ("2026-W20", "2026-W19", "2026-05", "2026-Q2"):
-        report.store(db, pid, "## x", {}, "anthropic/claude-sonnet-4-6")
+        report.store(db, pid, "## x", {}, "anthropic/claude-sonnet-5-5")
     assert [r["week"] for r in report.list_reports(db, "week")] == ["2026-W20", "2026-W19"]
     assert [r["week"] for r in report.list_reports(db, "month")] == ["2026-05"]
     report.record_failure(db, "2026-06", "failed while generating the report")
@@ -128,7 +128,7 @@ def test_failure_is_recorded_shown_until_a_report_exists_and_then_cleared(db):
     report.record_failure(db, "2026-W21", "failed while storing the report (exit 1)")     # a later run replaces it
     got = report.latest_failure(db)
     assert got["week"] == "2026-W21" and "storing" in got["error"] and got["failed_at"].endswith("+00:00")
-    report.store(db, "2026-W21", "## ok", {"week": "2026-W21"}, "anthropic/claude-sonnet-4-6")
+    report.store(db, "2026-W21", "## ok", {"week": "2026-W21"}, "anthropic/claude-sonnet-5-5")
     assert report.latest_failure(db) is None
     assert db.execute("SELECT COUNT(*) FROM report_failures").fetchone()[0] == 0
 
@@ -157,11 +157,11 @@ def test_cli_failed_reads_the_reason_from_stdin(db, tmp_path, monkeypatch):
 
 def test_report_store_roundtrip(db):
     assert not report.exists(db, "2026-W20")
-    report.store(db, "2026-W20", "## Hi\n- a\n", {"week": "2026-W20"}, "anthropic/claude-sonnet-4-6")
+    report.store(db, "2026-W20", "## Hi\n- a\n", {"week": "2026-W20"}, "anthropic/claude-sonnet-5-5")
     assert report.exists(db, "2026-W20")
     assert report.list_weeks(db)[0]["week"] == "2026-W20"
     got = report.get(db, "2026-W20")
-    assert got["markdown"].startswith("## Hi") and got["model"] == "anthropic/claude-sonnet-4-6"
+    assert got["markdown"].startswith("## Hi") and got["model"] == "anthropic/claude-sonnet-5-5"
 
 
 @pytest.mark.parametrize(
@@ -174,7 +174,7 @@ def test_report_store_roundtrip(db):
             "x-api-key",
             "sk-ant-test",
             {"content": [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "## Fake week\n- ok"}]},
-            "claude-sonnet-4-6",
+            "claude-sonnet-5-5",
         ),
         (
             "openai",
@@ -183,16 +183,16 @@ def test_report_store_roundtrip(db):
             "authorization",
             "Bearer sk-oai-test",
             {"choices": [{"message": {"content": "## Fake week\n- ok"}}]},
-            "gpt-5-mini",
+            "gpt-6.2-sol",
         ),
         (
             "gemini",
             "GEMINI_API_KEY",
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent",
             "x-goog-api-key",
             "gem-test",
             {"candidates": [{"content": {"parts": [{"thought": True, "text": "internal"}, {"text": "## Fake week\n- ok"}]}}]},
-            "gemini-2.5-flash",
+            "gemini-4-hydrogen",
         ),
         (
             "mistral",
@@ -210,7 +210,7 @@ def test_report_store_roundtrip(db):
             "authorization",
             "Bearer xai-test",
             {"choices": [{"message": {"content": "## Fake week\n- ok"}}]},
-            "grok-3",
+            "grok-4.7",
         ),
     ],
 )
@@ -258,7 +258,7 @@ def test_generate_each_provider(db, monkeypatch, provider, env_var, expected_url
 def test_gemini_accepts_google_api_key(monkeypatch):
     monkeypatch.setenv("GOOGLE_API_KEY", "goog-test")
     prov, mod, key, url = report.resolve_provider()
-    assert (prov, mod, key, url) == ("gemini", "gemini-2.5-flash", "goog-test", None)
+    assert (prov, mod, key, url) == ("gemini", "gemini-4-hydrogen", "goog-test", None)
 
 
 def test_custom_base_url_override(db, monkeypatch):
@@ -285,7 +285,7 @@ def test_resolve_provider_errors_and_explicit_selection(monkeypatch):
     with pytest.raises(RuntimeError, match="multiple report API keys"):
         report.resolve_provider()
 
-    assert report.resolve_provider(provider="openai")[:3] == ("openai", "gpt-5-mini", "oai-1")
+    assert report.resolve_provider(provider="openai")[:3] == ("openai", "gpt-6.2-sol", "oai-1")
 
     with pytest.raises(RuntimeError, match="unknown report provider"):
         report.resolve_provider(provider="nonexistent")
@@ -303,7 +303,7 @@ def test_retries_on_429_and_503(monkeypatch):
         httpx.Response(200, json={"choices": [{"message": {"content": "## After retry"}}]}),
     ])
     http = _mock_http(lambda req: next(responses))
-    out = report.call_llm("hi", "openai", "gpt-5-mini", "secret-key", http=http)
+    out = report.call_llm("hi", "openai", "gpt-6.2-sol", "secret-key", http=http)
     assert out == "## After retry"
     assert sleeps == [60, 2]
 
@@ -326,7 +326,7 @@ def test_http_error_and_empty_response_raise_without_leaking_key(db, monkeypatch
 
 def test_grade_calls_provider_and_stores_score(db, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "ant-key")
-    report.store(db, "2026-W20", "## Good week\n- 30 km driven", {"driving": {"trips": 1}}, "anthropic/claude-sonnet-4-6")
+    report.store(db, "2026-W20", "## Good week\n- 30 km driven", {"driving": {"trips": 1}}, "anthropic/claude-sonnet-5-5")
     calls = []
 
     def handler(req):
@@ -349,7 +349,7 @@ def test_cli_check(monkeypatch, capsys):
 
     monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
     report.main()
-    assert capsys.readouterr().out.strip() == "gemini/gemini-2.5-flash"
+    assert capsys.readouterr().out.strip() == "gemini/gemini-4-hydrogen"
 
 
 def test_parse_grade_reads_clamps_and_rejects():
@@ -417,7 +417,7 @@ def test_best_picks_the_highest_grade_with_data(db):
     full = {"driving": {"trips": 3}, "charging": {"sessions": 1}}
     empty = {"driving": {"trips": 0}, "charging": {"sessions": 0}}
     for pid, st_ in (("2026-W18", full), ("2026-W19", full), ("2026-W20", full), ("2026-W21", empty)):
-        report.store(db, pid, "## x", st_, "anthropic/claude-sonnet-4-6")
+        report.store(db, pid, "## x", st_, "anthropic/claude-sonnet-5-5")
     assert report.best(db, "week") == {"week": "2026-W21", "score": None, "score_note": None}   # nothing graded: latest
     report.store_grade(db, "2026-W18", 8, "Good")
     report.store_grade(db, "2026-W19", 6, "Fine")
