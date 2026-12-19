@@ -13,7 +13,7 @@ warn_days = 30     # dashboard warning when service is due within this many days
 warn_km = 1500     # ...or this many km
 
 [alerts]
-stale_hours = 6      # deploy/freshness.sh alerts when the collector has had no data from the API for this long
+stale_hours = 6      # stale-data health check and alerts trigger after no API data for this long
 
 [co2]
 # g_per_kwh = 60    # grid carbon intensity; enables CO2 figures in the Insights tab
