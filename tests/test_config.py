@@ -1,3 +1,5 @@
+import pytest
+
 from polestar import config
 
 
@@ -36,3 +38,78 @@ def test_air_status_uses_the_configured_limits(tmp_path):
     assert [config.air_status(cfg, v) for v in (0, 5, 6, 15, 16, None, float("nan"))] == ["good", "good", "moderate", "moderate", "high", None, None]
     (tmp_path / "c.toml").write_text("[air]\ngood = 10\n")
     assert config.air_status(config.load(str(tmp_path / "c.toml")), 8) == "good"
+
+
+def test_env_overrides_all_scalar_settings_without_file(tmp_path, monkeypatch):
+    env = {
+        "TZ": "Europe/Berlin",
+        "POLL_INTERVAL": "120",
+        "POLL_INTERVAL_ACTIVE": "30",
+        "REPORT_ENABLED": "false",
+        "REPORT_MODEL": "opus",
+        "DEFAULT_PRICE_PER_KWH": "0.31",
+        "CO2_G_PER_KWH": "45.5",
+        "SERVICE_WARN_DAYS": "14",
+        "SERVICE_WARN_KM": "800",
+        "STALE_HOURS": "4.5",
+        "AIR_GOOD": "4",
+        "AIR_MODERATE": "12.5",
+    }
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("POLESTAR_TIMEZONE", raising=False)
+
+    cfg = config.load(tmp_path / "missing.toml")
+    assert cfg["timezone"] == "Europe/Berlin"
+    assert cfg["report"]["timezone"] == "Europe/Berlin"
+    assert cfg["interval"] == 120
+    assert cfg["interval_active"] == 30
+    assert cfg["report"]["enabled"] is False
+    assert cfg["report"]["model"] == "opus"
+    assert cfg["default_price"] == 0.31
+    assert cfg["co2_g_per_kwh"] == 45.5
+    assert cfg["service"] == {"warn_days": 14, "warn_km": 800}
+    assert cfg["alerts"] == {"stale_hours": 4.5}
+    assert cfg["air"] == {"good": 4, "moderate": 12.5}
+
+
+def test_timezone_precedence_and_tz_colon_prefix(tmp_path, monkeypatch):
+    p = tmp_path / "c.toml"
+    p.write_text('timezone = "Europe/Stockholm"\n')
+    monkeypatch.delenv("POLESTAR_TIMEZONE", raising=False)
+    monkeypatch.setenv("TZ", ":UTC")
+
+    assert config.load(tmp_path / "missing.toml")["timezone"] == "UTC"
+    assert config.load(p)["timezone"] == "Europe/Stockholm"
+
+    monkeypatch.setenv("POLESTAR_TIMEZONE", "America/New_York")
+    assert config.load(p)["timezone"] == "America/New_York"
+
+
+def test_empty_env_vars_fall_back_to_file_and_defaults(tmp_path, monkeypatch):
+    p = tmp_path / "c.toml"
+    p.write_text('[poll]\ninterval = 90\n[report]\nenabled = false\n[alerts]\nstale_hours = 3\n')
+    for k in (
+        "POLESTAR_TIMEZONE", "TZ", "POLL_INTERVAL", "POLL_INTERVAL_ACTIVE", "REPORT_ENABLED",
+        "REPORT_MODEL", "DEFAULT_PRICE_PER_KWH", "CO2_G_PER_KWH", "SERVICE_WARN_DAYS",
+        "SERVICE_WARN_KM", "STALE_HOURS", "AIR_GOOD", "AIR_MODERATE",
+    ):
+        monkeypatch.setenv(k, "")
+
+    cfg = config.load(p)
+    assert cfg["timezone"] == "Europe/Paris"
+    assert cfg["interval"] == 90
+    assert cfg["report"]["enabled"] is False
+    assert cfg["alerts"]["stale_hours"] == 3
+
+
+def test_report_enabled_bool_parsing_and_validation(tmp_path, monkeypatch):
+    monkeypatch.setenv("REPORT_ENABLED", "true")
+    assert config.load(tmp_path / "missing.toml")["report"]["enabled"] is True
+
+    monkeypatch.setenv("REPORT_ENABLED", "0")
+    assert config.load(tmp_path / "missing.toml")["report"]["enabled"] is False
+
+    monkeypatch.setenv("REPORT_ENABLED", "maybe")
+    with pytest.raises(ValueError, match="REPORT_ENABLED"):
+        config.load(tmp_path / "missing.toml")
