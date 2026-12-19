@@ -100,15 +100,6 @@ uv run python -m polestar.serve             # dashboard on http://localhost:8501
 | [`SECURITY.md`](SECURITY.md) | What to know before exposing the dashboard, and how to report a vulnerability |
 | [`AGENTS.md`](AGENTS.md) | Working rules and invariants for coding agents |
 
-## Roadmap
-
-1. Build the real month-to-month **Compare** view once a few weeks of real history exist.
-2. Import local history into the server database.
-3. Optional import of HV battery SoH and cell data from `request_rvdc` exports (the export files and UDS format are documented in [Data exports](docs/data-export.md)).
-4. Saved charge locations: the API endpoint exists but returns 404 for this car, so there is nothing to import yet.
-5. A step-by-step guide to getting API access, with portal screenshots: the links and values are documented under Credentials, but the portal's own screens (registering, creating the credential, where each value is shown) are not described yet.
-6. Full multi-VIN support: vehicle selector in the dashboard and per-VIN reports and manual costs (today `[polestar] vin` / `POLESTAR_VIN` isolates one car).
-
 ## License
 
 [MIT](LICENSE). The bundled Inter font in `static/` is under the SIL Open Font License ([`static/OFL.txt`](static/OFL.txt)). Not affiliated with Polestar; the API terms of the Polestar Data Portal apply to your use of the API.
