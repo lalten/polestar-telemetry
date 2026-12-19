@@ -1080,4 +1080,20 @@ if IS_ADMIN:
         with closing(connect(DB_PATH)) as sdb:
             ui_overrides = settings.load_overrides(sdb)
             db_vins = [r[0] for r in sdb.execute("SELECT DISTINCT vin FROM snapshots ORDER BY vin").fetchall()]
-        settings_ui.render(DB_PATH, CFG, config.load_base(), ui_overrides, vins=db_vins)
+            saved_place_labels = path.load_labels(sdb)
+        coord_presets = []
+        if not location.empty and "coordinate.latitude" in location and "coordinate.longitude" in location:
+            valid_pos = location.dropna(subset=["coordinate.latitude", "coordinate.longitude"])
+            if not valid_pos.empty:
+                last_pos = valid_pos.iloc[-1]
+                coord_presets.append(
+                    (
+                        "Car's last position",
+                        float(last_pos["coordinate.latitude"]),
+                        float(last_pos["coordinate.longitude"]),
+                    )
+                )
+        _, known_places, _ = path.label_positions(location, CFG, saved_place_labels)
+        for place_name, (plat, plon) in sorted(known_places.items()):
+            coord_presets.append((place_name, float(plat), float(plon)))
+        settings_ui.render(DB_PATH, CFG, config.load_base(), ui_overrides, vins=db_vins, coord_presets=coord_presets)

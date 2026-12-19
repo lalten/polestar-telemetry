@@ -3,10 +3,11 @@
 import time
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from polestar import auth, collect, config, report, settings
+from polestar import auth, collect, config, derive, report, settings
 from tests import synthetic_db
 
 
@@ -56,6 +57,8 @@ def app(demo_db, monkeypatch):
         "POLESTAR_M2M_ENDPOINT",
         "ALERTS_HEARTBEAT_URL",
         "ALERTS_NOTIFY_URL",
+        "PRICING_DEFAULT_PRICE_PER_KWH",
+        "LOCATIONS",
     ):
         monkeypatch.delenv(var, raising=False)
     at = AppTest.from_file(str(Path(__file__).parent.parent / "app.py"), default_timeout=120)
@@ -198,3 +201,90 @@ def test_admin_can_set_and_clear_secrets_without_echoing_them(app, demo_db, monk
     at.button(key="clear_polestar.secret").click().run()
     assert not at.exception
     assert config.load()["polestar"]["secret"] is None
+
+
+def test_admin_can_manage_locations_tariffs_and_default_price(app, demo_db):
+    at = app.run()
+    assert not at.exception
+
+    # Default away price
+    at.number_input(key="set_default_price").set_value(0.42)
+    next(b for b in at.button if b.label == "Save default price").click().run()
+    assert not at.exception
+    assert config.load()["default_price"] == 0.42
+
+    # Add a location with a tariff window
+    nonce = at.session_state["loc_draft_nonce"]
+    at.text_input(key=f"loc_{nonce}_name").set_value("Cabin")
+    at.number_input(key=f"loc_{nonce}_lat").set_value(59.33)
+    at.number_input(key=f"loc_{nonce}_lon").set_value(18.06)
+    at.number_input(key=f"loc_{nonce}_radius").set_value(200.0)
+    at.number_input(key=f"loc_{nonce}_price").set_value(0.30)
+    at.number_input(key=f"loc_{nonce}_fee").set_value(0.50)
+    at.button(key="loc_add_tariff").click().run()
+    assert not at.exception
+
+    nonce = at.session_state["loc_draft_nonce"]
+    at.text_input(key=f"loc_{nonce}_t_from_0").set_value("22:00")
+    at.text_input(key=f"loc_{nonce}_t_to_0").set_value("06:00")
+    at.number_input(key=f"loc_{nonce}_t_price_0").set_value(0.12)
+    at.multiselect(key=f"loc_{nonce}_t_days_0").set_value(["sat", "sun"])
+    at.button(key="loc_save_btn").click().run()
+    assert not at.exception
+
+    cfg = config.load()
+    cabin = next(loc for loc in cfg["locations"] if loc["name"] == "Cabin")
+    assert cabin["lat"] == 59.33
+    assert cabin["lon"] == 18.06
+    assert cabin["radius_m"] == 200
+    assert cabin["price_per_kwh"] == 0.30
+    assert cabin["session_fee"] == 0.50
+    assert cabin["tariff"] == [{"from": "22:00", "to": "06:00", "price_per_kwh": 0.12, "days": ["sat", "sun"]}]
+
+    # Verify derive.price_sessions prices a weekend overnight session using the UI location & tariff
+    start = pd.Timestamp("2026-12-19 23:00", tz=cfg["timezone"])  # Saturday night
+    end = pd.Timestamp("2026-12-20 01:00", tz=cfg["timezone"])  # Sunday early morning
+    sessions = pd.DataFrame([{"start": start, "end": end, "kwh_from_power": 10.0, "partial": False}])
+    loc_df = pd.DataFrame(
+        [
+            {
+                "time": start - pd.Timedelta(minutes=5),
+                "coordinate.latitude": 59.33,
+                "coordinate.longitude": 18.06,
+            }
+        ]
+    )
+    batt_df = pd.DataFrame(
+        [
+            {"time": start, "chargingPowerWatts": 5000.0},
+            {"time": end, "chargingPowerWatts": 5000.0},
+        ]
+    )
+    priced = derive.price_sessions(sessions, loc_df, cfg, batt_df)
+    assert priced.iloc[0]["location"] == "Cabin"
+    assert priced.iloc[0]["cost"] == pytest.approx(10.0 * 0.12 + 0.50, abs=0.01)
+
+    # Edit Cabin base price
+    cabin_idx = next(i for i, loc in enumerate(cfg["locations"]) if loc["name"] == "Cabin")
+    at.button(key=f"loc_edit_{cabin_idx}").click().run()
+    assert not at.exception
+    nonce = at.session_state["loc_draft_nonce"]
+    at.number_input(key=f"loc_{nonce}_price").set_value(0.35)
+    at.button(key="loc_save_btn").click().run()
+    assert not at.exception
+    assert next(loc for loc in config.load()["locations"] if loc["name"] == "Cabin")["price_per_kwh"] == 0.35
+
+    # Delete Cabin
+    cabin_idx = next(i for i, loc in enumerate(config.load()["locations"]) if loc["name"] == "Cabin")
+    at.button(key=f"loc_del_{cabin_idx}").click().run()
+    assert not at.exception
+    assert not any(loc["name"] == "Cabin" for loc in config.load()["locations"])
+
+    # Reset locations & default price back to env/config defaults
+    at.button(key="reset_locations_default").click().run()
+    assert not at.exception
+    next(b for b in at.button if b.label == "Reset default price").click().run()
+    assert not at.exception
+    with collect.connect(demo_db) as db:
+        ov = settings.load_overrides(db)
+    assert "locations" not in ov and "pricing.default_price_per_kwh" not in ov
