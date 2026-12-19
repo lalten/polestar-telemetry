@@ -32,9 +32,31 @@ services:
 
   app:
     image: ${E2E_IMAGE:-polestar-telemetry:ci}
+    depends_on:
+      mock:
+        condition: service_healthy
     environment:
       TIMEZONE: UTC
+      AUTH_ADMINS: admin@example.com
+      AUTH_REDIRECT_URI: http://app:8501/oauth2callback
+      AUTH_COOKIE_SECRET: e2e-cookie-secret-not-for-production
+      AUTH_CLIENT_ID: e2e-client
+      AUTH_CLIENT_SECRET: e2e-client-secret
+      AUTH_SERVER_METADATA_URL: http://mock:8080/.well-known/openid-configuration
     healthcheck:
+      interval: 2s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  app-noauth:
+    image: ${E2E_IMAGE:-polestar-telemetry:ci}
+    environment:
+      TIMEZONE: UTC
+    volumes:
+      - ${DATA_DIR:-telemetry}:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=5)"]
       interval: 2s
       timeout: 5s
       retries: 15
@@ -58,4 +80,20 @@ services:
     volumes:
       - ./tests/e2e:/e2e:ro
       - ${DATA_DIR:-telemetry}:/data
+    restart: "no"
+
+  browser:
+    image: mcr.microsoft.com/playwright/python:v1.52.0-noble
+    command: ["sh", "-c", "pip install -q --no-cache-dir playwright==1.52.0 && python /e2e/check_browser.py"]
+    depends_on:
+      mock:
+        condition: service_healthy
+      collector:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+      app-noauth:
+        condition: service_healthy
+    volumes:
+      - ./tests/e2e:/e2e:ro
     restart: "no"
