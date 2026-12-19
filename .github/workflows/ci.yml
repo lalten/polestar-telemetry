@@ -40,10 +40,8 @@ jobs:
           load: true
           push: false
           tags: polestar-telemetry:ci
-          cache-from: |
-            type=gha,scope=image
-            type=gha,scope=publish
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=image,mode=min,ignore-error=true' || '' }}
+          cache-from: type=gha
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=min,ignore-error=true' || '' }}
       - name: The dashboard starts and reports healthy
         run: |
           docker run -d --name app -p 8501:8501 polestar-telemetry:ci
@@ -89,7 +87,5 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: |
-            type=gha,scope=publish
-            type=gha,scope=image
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=publish,mode=min,ignore-error=true' || '' }}
+          cache-from: type=gha
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=min,ignore-error=true' || '' }}
