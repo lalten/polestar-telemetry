@@ -30,7 +30,7 @@ def app(demo_db, monkeypatch):
     monkeypatch.setattr(report, "load_dotenv", lambda: None)
     for var in (
         "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
-        "MISTRAL_API_KEY", "XAI_API_KEY", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL",
+        "MISTRAL_API_KEY", "XAI_API_KEY", "REPORT_PROVIDER", "REPORT_MODEL", "REPORT_BASE_URL", "REPORT_SCHEDULE",
     ):
         monkeypatch.delenv(var, raising=False)
     admin._fails.clear()
@@ -296,6 +296,7 @@ def _clear_reports(demo_db):
     with collect.connect(demo_db) as db:
         db.execute("DELETE FROM reports")
         db.execute("DELETE FROM report_failures")
+        db.execute("DELETE FROM report_schedule")
         db.commit()
 
 
@@ -408,5 +409,41 @@ def test_report_trigger_all_view_runs_due_reports(app, demo_db, monkeypatch):
         assert not at.exception
         assert any("Due report" in m.value for m in at.markdown)
         assert any("Generated " in s.value for s in at.success)
+    finally:
+        _clear_reports(demo_db)
+
+
+def test_report_schedule_can_be_updated_and_reset_once_unlocked(app, demo_db):
+    import datetime as dt
+    try:
+        at = app.run()
+        assert not [b for b in at.button if b.label in ("Save schedule", "Use default")]
+        at = unlock(at)
+        assert not at.exception
+        at.toggle(key="report_sched_enabled").set_value(False).run()
+        next(b for b in at.button if b.label == "Save schedule").click().run()
+        assert not at.exception
+        assert any("Automatic reports turned off." in s.value for s in at.success)
+        assert any("Automatic reports are off (set in dashboard)" in c.value for c in at.caption)
+        with collect.connect(demo_db) as db:
+            sched = report.effective_schedule(db)
+            assert sched["enabled"] is False and sched["override"] is True
+
+        at.toggle(key="report_sched_enabled").set_value(True).run()
+        at.time_input(key="report_sched_time").set_value(dt.time(10, 30)).run()
+        next(b for b in at.button if b.label == "Save schedule").click().run()
+        assert not at.exception
+        assert any("Daily at 10:30" in c.value and "set in dashboard" in c.value for c in at.caption)
+        with collect.connect(demo_db) as db:
+            sched = report.effective_schedule(db)
+            assert sched["enabled"] is True and sched["time"] == "10:30" and sched["override"] is True
+
+        next(b for b in at.button if b.label == "Use default").click().run()
+        assert not at.exception
+        assert at.toggle(key="report_sched_enabled").value is True
+        assert at.time_input(key="report_sched_time").value == dt.time(8, 15)
+        assert any("Daily at 08:15" in c.value and "from config/env" in c.value for c in at.caption)
+        with collect.connect(demo_db) as db:
+            assert report.effective_schedule(db)["override"] is False
     finally:
         _clear_reports(demo_db)

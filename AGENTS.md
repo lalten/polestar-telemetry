@@ -34,9 +34,10 @@ Start with the [README](README.md) or the [code map](docs/development.md#layout)
 - **Storage:** Keep SQLite in WAL mode. Use a guarded migration for new columns.
   Measure liveness with `poll_status.last_ok`, not the newest event.
 - **Reports:** Keep the data gate (a period needs trips or charges) and preserve
-  the existing report on failure. New host scripts should report failures via
-  `deploy/notify.sh` without including data. Use `deploy/report.sh` on the deployed
-  stack; `mise run report` uses the local database.
+  the existing report on failure. Scheduled reports run inside `collector` and
+  report failures via `freshness.notify` without including data; manual runs use
+  the admin-gated Report tab or `python -m polestar.report`. `mise run report`
+  uses the local database.
 
 ## Dashboard style
 

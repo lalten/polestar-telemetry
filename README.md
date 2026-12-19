@@ -20,7 +20,7 @@ The [Polestar Data Portal API](api.json) only returns the **current state** of t
 
 <sub>Screenshots use a synthetic car and made-up places (see [`demo/`](demo/)); the sample report was generated from those synthetic figures.</sub>
 
-How it fits together. Both containers pull the pre-built multi-arch image (`ghcr.io/lalten/polestar-telemetry:latest`) and share one `/data` volume. Freshness alerts and daily gzipped backups run inside the collector; optional period reports run inside the collector via an HTTPS LLM provider API key and can be triggered from the host with `deploy/report.sh` (e.g. cron).
+How it fits together. Both containers pull the pre-built multi-arch image (`ghcr.io/lalten/polestar-telemetry:latest`) and share one `/data` volume. Freshness alerts, daily gzipped backups and scheduled period reports run inside the collector; reports can also be triggered and scheduled from the admin-gated Report tab.
 
 ```mermaid
 flowchart LR
@@ -28,21 +28,19 @@ flowchart LR
     llm["LLM provider API<br/>Anthropic, OpenAI, Gemini,<br/>Mistral or xAI"]
     subgraph host["One machine: Docker Compose"]
         direction LR
-        collector["collector<br/>polestar/collect.py<br/>+ heartbeat & daily backup"]
+        collector["collector<br/>polestar/collect.py<br/>+ heartbeat, backup & report scheduler"]
         db[("SQLite (WAL)<br/>/data/telemetry.db<br/>optional config.toml")]
         derive["derive / insights /<br/>charging / stats<br/>(computed on read)"]
-        app["Streamlit dashboard<br/>app.py, port 8501"]
+        app["Streamlit dashboard<br/>app.py, port 8501<br/>+ admin report trigger"]
         backups[("/data/backups<br/>gzip, keep 14")]
-        report["optional host cron<br/>deploy/report.sh"]
     end
     you(["You<br/>browser or phone"])
 
     api --> collector --> db --> derive --> app --> you
     collector -. "online backup" .-> backups
-    report -- "docker compose exec" --> collector
-    derive -- "aggregates only,<br/>no VIN or position" --> report
-    report -- "HTTPS API key" --> llm
-    report -- "Report tab" --> db
+    collector -- "aggregates only,<br/>HTTPS API key" --> llm
+    app -- "manual trigger<br/>(ADMIN_PASSWORD)" --> llm
+    collector -- "Report tab" --> db
 
     classDef accent fill:#ED760E,stroke:#ED760E,color:#000
     classDef gold fill:#F6BE00,stroke:#F6BE00,color:#000

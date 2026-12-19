@@ -1,4 +1,5 @@
 """Streamlit dashboard over data/telemetry.db. Run: mise run app"""
+import datetime as dt
 import json
 import math
 import os
@@ -248,7 +249,8 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                     else:
                         st.rerun()
             return
-        model_label, provider_err = report.provider_status(config.load())
+        cfg = config.load()
+        model_label, provider_err = report.provider_status(cfg)
         if provider_err:
             st.caption(f":material/key_off: {provider_err}. In Docker Compose, pass the API key to the `app` service and restart.")
         elif kind is None:
@@ -341,6 +343,41 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                 if target in in_progress:
                     note += " This period has not ended yet; the report will cover data so far."
                 st.caption(note)
+        with st.container(border=True):
+            sched = report.effective_schedule(rdb, cfg)
+            h, m = (int(x) for x in sched["time"].split(":"))
+            if st.session_state.pop("report_sched_reset_pending", False) or "report_sched_enabled" not in st.session_state:
+                st.session_state["report_sched_enabled"] = sched["enabled"]
+                st.session_state["report_sched_time"] = dt.time(h, m)
+            auto_on = st.toggle(
+                "Run due reports automatically",
+                key="report_sched_enabled",
+                help="The collector checks once a day after this local time and writes any newly ended period that has data.",
+            )
+            s1, s2, s3 = st.columns([2, 1, 1], vertical_alignment="bottom")
+            run_t = s1.time_input(
+                f"Daily check ({cfg['report']['timezone']})",
+                step=900,
+                key="report_sched_time",
+                disabled=not auto_on,
+            )
+            if s2.button("Save schedule", key="report_sched_save", width="stretch") and admin.unlocked(st.session_state):
+                report.set_schedule(rdb, auto_on, f"{run_t.hour:02d}:{run_t.minute:02d}")
+                msg = (f"Automatic reports set to {run_t.hour:02d}:{run_t.minute:02d} ({cfg['report']['timezone']})."
+                       if auto_on else "Automatic reports turned off.")
+                st.session_state["report_notice"] = ("success", msg)
+                st.rerun()
+            if s3.button("Use default", key="report_sched_reset", width="stretch", disabled=not sched["override"]) and admin.unlocked(st.session_state):
+                report.clear_schedule(rdb)
+                st.session_state["report_sched_reset_pending"] = True
+                st.session_state["report_notice"] = ("success", "Schedule reset to config/env default.")
+                st.rerun()
+            source = "set in dashboard" if sched["override"] else "from config/env"
+            checked = f" · last checked {sched['last_run_date']}" if sched["last_run_date"] else ""
+            if sched["enabled"]:
+                st.caption(f"Daily at {sched['time']} {cfg['report']['timezone']} ({source}){checked}. Applies on the next collector poll.")
+            else:
+                st.caption(f"Automatic reports are off ({source}){checked}. Applies on the next collector poll.")
         if st.button("Lock", key="admin_lock_report", type="tertiary"):
             admin.lock(st.session_state)
             st.rerun()
@@ -372,10 +409,13 @@ if REPORT_ON:
                         show_report(rdb, top["week"], head)
                         shown += 1
                 if not shown:
-                    hint = ("generate one below or run `deploy/report.sh` on the server."
-                            if admin.configured() else "run `deploy/report.sh` there to create the first.")
-                    empty("No report yet. A timer on the server writes the weekly, monthly, quarterly and yearly reports "
-                          f"once each period ends; {hint}", ":material/auto_awesome:")
+                    cfg_r = config.load()
+                    sched = report.effective_schedule(rdb, cfg_r)
+                    base = (f"No report yet. The collector checks daily at {sched['time']} ({cfg_r['report']['timezone']}) "
+                            "and writes each weekly, monthly, quarterly and yearly report once it ends"
+                            if sched["enabled"] else "No report yet. Automatic report scheduling is off")
+                    hint = "; generate one below." if admin.configured() else "."
+                    empty(base + hint, ":material/auto_awesome:")
                 report_admin_panel(rdb, None, [], None, all_trips, all_sessions, now_local,
                                    expanded=(shown == 0) and admin.configured())
             else:
@@ -386,11 +426,13 @@ if REPORT_ON:
                                f"({failure['failed_at'][:16].replace('T', ' ')} UTC)." + (" The report below is the previous one." if reports else ""),
                                icon=":material/error:")
                 if not reports:
+                    cfg_r = config.load()
+                    sched = report.effective_schedule(rdb, cfg_r)
                     ends = stats.bounds(stats.period_id(kind, now_local.date()))[2]
-                    hint = ("generate one below or run `deploy/report.sh` on the server for an earlier period."
-                            if admin.configured() else "run `deploy/report.sh` on the server to create one for an earlier period.")
-                    empty(f"No {ADJ[kind]} report yet. The first is written on {ends:%-d %b %Y}, once the current {kind} ends; "
-                          f"{hint}", ":material/auto_awesome:")
+                    base = (f"No {ADJ[kind]} report yet. The first is written on {ends:%-d %b %Y}, once the current {kind} ends"
+                            if sched["enabled"] else f"No {ADJ[kind]} report yet. Automatic report scheduling is off")
+                    hint = "; generate one below." if admin.configured() else "."
+                    empty(base + hint, ":material/auto_awesome:")
                 else:
                     ids = [r["week"] for r in reports]
                     pick_key = f"report_pick_{kind}"

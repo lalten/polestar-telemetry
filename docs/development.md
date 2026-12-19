@@ -39,14 +39,13 @@ See [`AGENTS.md`](../AGENTS.md) for coding rules and [Deployment](deployment.md)
 | `polestar/theme.py` | Chart styling, CSS and the status chip |
 | `polestar/path.py` | Path tab: parked places, trip stops, trail map, stays timeline |
 | `polestar/mock_compare.py` | Design mock-up on synthetic data |
-| `deploy/` | Host-side Docker Compose scripts: `report.sh`, `backup.sh`, `notify.sh` |
 | `static/` | Self-hosted Inter font and its licence (`OFL.txt`, must stay next to the font) |
 | `demo/` | Synthetic database and screenshot capture for the README images |
 | `docs/img/` | README screenshots and tour |
 | `.github/workflows/ci.yml`, `.github/dependabot.yml` | Lint, tests and a Docker image build with a health check on every push; dependency update PRs |
 | `LICENSE` | MIT |
 | `smoke.py` | Credential and endpoint check |
-| `tests/` | pytest suite (no network), including a headless dashboard run and the host scripts against fake `docker` and `curl` |
+| `tests/` | pytest suite (no network), including a headless dashboard run |
 
 ## Public demo
 

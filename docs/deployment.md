@@ -86,7 +86,11 @@ History cannot be re-fetched (the API only returns the current state), so back t
   ```sh
   docker compose exec collector python -m polestar.backup
   ```
-- **Copy off-volume to the host:** [`deploy/backup.sh`](../deploy/backup.sh) streams a fresh online backup over `docker compose exec -T collector python -m polestar.backup --stdout` into `~/polestar-backups` (or `BACKUP_DIR` / positional arg), keeping `KEEP` copies (default 14). Copies contain the VIN and coordinates—keep them off shared storage.
+- **Copy off-volume to the host:**
+  ```sh
+  docker compose exec -T collector python -m polestar.backup --stdout > ~/polestar-backups/telemetry-$(date +%Y%m%d-%H%M).db.gz
+  ```
+  Copies contain the VIN and coordinates—keep them off shared storage with mode `0600` (directory `0700`).
 
 ## Update
 
@@ -96,19 +100,23 @@ docker compose pull && docker compose up -d
 
 ## Period reports (optional, API-key providers)
 
-Weekly, monthly, quarterly and yearly reports are written by calling an LLM provider API over HTTPS with an API key from `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `MISTRAL_API_KEY` or `XAI_API_KEY`, plus optional `REPORT_PROVIDER`, `REPORT_MODEL` and `REPORT_BASE_URL` or `[report]` in `/data/config.toml`), one per calendar period once it ends. Run [`deploy/report.sh`](../deploy/report.sh) from the host (for example via cron) to trigger `python -m polestar.report --generate` and `--grade` inside the collector container:
+Weekly, monthly, quarterly and yearly reports are written by calling an LLM provider API over HTTPS with an API key from `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `MISTRAL_API_KEY` or `XAI_API_KEY`, plus optional `REPORT_PROVIDER`, `REPORT_MODEL` and `REPORT_BASE_URL` or `[report]` in `/data/config.toml`), one per calendar period once it ends.
+
+Scheduling is built directly into the `collector` container—no host cron needed. By default it checks once a day at `08:15` in `[report] timezone` whenever an LLM API key is configured, generates any due periods, and grades ungraded reports. Configure or disable the schedule via:
+
+- **`REPORT_SCHEDULE`** in `.env` (e.g. `08:15`, or `off` to disable automatic runs)
+- **`[report] schedule`** in `/data/config.toml`
+- **The dashboard's Report tab** under "Generate report" (unlocked with `ADMIN_PASSWORD`), which overrides config/env immediately without restarting containers and can be reset with "Use default"
+
+For an immediate manual run inside the container:
 
 ```sh
-# daily at 08:15 (crontab -e)
-15 8 * * * NOTIFY_URL=https://ntfy.sh/<your-secret-topic> /path/to/polestar-telemetry/deploy/report.sh
-
-# run manually for a specific period (FORCE=1 replaces an existing report)
-deploy/report.sh 2026-W47
+docker compose exec collector python -m polestar.report --generate --period 2026-W47
 ```
 
-It uses `docker compose exec -T collector` by default (override with `COMPOSE="podman compose"` and `COLLECTOR_SERVICE=collector`). Only aggregated figures are sent, never the VIN or coordinates. Each stored report is graded by a second model call (the dashboard's All view shows the best of each kind); a failed grading is retried on the next run.
+Only aggregated figures are sent, never the VIN or coordinates. Each stored report is graded by a second model call (the dashboard's All view shows the best of each kind); a failed grading is retried on the next run.
 
-**On a deployed stack, trigger reports from the Report tab (under "Generate report", unlocked with `ADMIN_PASSWORD`) or run `deploy/report.sh`.** `docker-compose.yml` passes the report API key and `REPORT_*` settings to both `collector` and `app` (`app` still never receives your Polestar API credentials). `mise run report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
+**On a deployed stack, trigger reports from the Report tab (under "Generate report", unlocked with `ADMIN_PASSWORD`) or via `docker compose exec collector python -m polestar.report`.** `docker-compose.yml` passes the report API key and `REPORT_*` settings to both `collector` and `app` (`app` still never receives your Polestar API credentials). `mise run report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
 
 If a run fails (for example, a missing or revoked API key), the Report tab keeps the previous report and shows a warning with the failed step. The same warning goes to stderr and, if `NOTIFY_URL` is set, to your phone—never database data.
 
@@ -118,8 +126,8 @@ If a run fails (for example, a missing or revoked API key), the Report tab keeps
 - **Collector logs `HTTP 429`:** the Polestar Data Portal enforces 10,000 requests/day (100/min burst), shared across all clients on the same account. Each poll makes 15 requests, so raise `POLL_INTERVAL` / `POLL_INTERVAL_ACTIVE` (e.g. `300` / `120`) and wait for the daily quota window to reset. See [API rate limits and polling](configuration.md#api-rate-limits-and-polling).
 - **Permission denied on `/data`:** with a host bind mount (`DATA_DIR`), make sure `PUID:PGID` matches the owner of that folder on the host (or unset `DATA_DIR` to use the named volume).
 - **A domain returning 404** (e.g. saved charge locations on some cars) is skipped silently by design.
-- **A report was "stored" but the Report tab doesn't show it:** it probably went into a local DB via `mise run report`. Run `FORCE=1 deploy/report.sh <period-id>`.
+- **A report was "stored" but the Report tab doesn't show it:** it probably went into a local DB via `mise run report`. Regenerate it from the Report tab or run `docker compose exec collector python -m polestar.report --generate --force --period <period-id>`.
 - **Times one hour off:** set `timezone` in `/data/config.toml` (default `Europe/Paris`).
 - **Empty dashboard on a new install:** wait for the first poll (up to 5 minutes).
 - **"Too many wrong attempts" on login:** five wrong passwords lock every session for a minute; wait and retry.
-- **Report tab shows a failure warning:** check the `deploy/report.sh` output / cron log and re-run it; the usual cause is a missing, revoked or rate-limited API key.
+- **Report tab shows a failure warning:** check `docker compose logs collector` and retry from the Report tab; the usual cause is a missing, revoked or rate-limited API key.

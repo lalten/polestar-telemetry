@@ -41,6 +41,13 @@ erDiagram
         TEXT failed_at
         TEXT error "the failed step, never data"
     }
+    report_schedule {
+        INTEGER id PK "always 1"
+        INTEGER enabled "NULL = config/env default, 0 = off, 1 = on"
+        TEXT run_time "local HH:MM override, or NULL"
+        TEXT last_run_date "local YYYY-MM-DD of last daily check"
+        TEXT updated_at
+    }
     session_costs {
         INTEGER start_ts PK "charge session start, epoch seconds UTC"
         REAL cost "EUR paid, replaces the estimate"
@@ -72,8 +79,9 @@ Solid lines are real (the `readings` view selects from `snapshots`). Dotted line
 |---|---|---|
 | `snapshots` | collector (`collect.store`) | One row per telemetry event, the payload untouched. Deduplicated on `(vin, domain, event_id)`, so a poll that sees nothing new inserts nothing. Indexed on `(vin, domain, ts)`. |
 | `poll_status` | collector (`collect_once`) | A single row: the time of the last poll that fetched data. Liveness comes from this, not from the newest event, because a parked car sends nothing for hours. |
-| `reports` | `deploy/report.sh` or dashboard, behind the admin password (`report.store`, `report.store_grade`) | The period summaries, one per period id (`week` column: `2026-W47`, `2026-11`, `2026-Q4` or `2026`), the aggregates each was written from, and the model's grade (`score` 1-10, `score_note`). No VIN or coordinates. |
-| `report_failures` | the same script or dashboard (`report.record_failure`) | A period whose report could not be written; shown as a warning on the Report tab until that period has a report. |
+| `reports` | collector scheduler or dashboard, behind the admin password (`report.store`, `report.store_grade`) | The period summaries, one per period id (`week` column: `2026-W47`, `2026-11`, `2026-Q4` or `2026`), the aggregates each was written from, and the model's grade (`score` 1-10, `score_note`). No VIN or coordinates. |
+| `report_failures` | collector scheduler or dashboard (`report.record_failure`) | A period whose report could not be written; shown as a warning on the Report tab until that period has a report. |
+| `report_schedule` | collector scheduler and dashboard, behind the admin password (`report.py`) | Optional admin override for the daily automatic report check (`enabled`, `run_time`) and the local `last_run_date`. |
 | `session_costs` | dashboard, behind the admin password (`costs.py`) | What you actually paid for a charge session, which replaces the tariff estimate. |
 | `session_locations` | dashboard, behind the admin password (`costs.py`) | Where a charge session really was, which replaces the detected place: a `config.toml` location name (priced with its tariff and fee) or any other label (priced at the default price). |
 | `place_labels` | dashboard, behind the admin password (`place_labels.py`) | A name for a place the Path tab grouped automatically. |

@@ -44,6 +44,14 @@ CREATE TABLE IF NOT EXISTS report_failures (
     error TEXT NOT NULL             -- which step failed, never data
 );
 
+CREATE TABLE IF NOT EXISTS report_schedule (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER,                -- NULL = use config/env default, 0 = off, 1 = on
+    run_time TEXT,                  -- NULL = use config/env default, else local "HH:MM"
+    last_run_date TEXT,             -- local YYYY-MM-DD of last daily scheduled check
+    updated_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS session_costs (
     start_ts INTEGER PRIMARY KEY,   -- charge session start, epoch seconds UTC
     cost REAL NOT NULL,             -- total paid in EUR (energy and fees), replaces the estimate
@@ -262,6 +270,19 @@ def run(client, db, interval=None, interval_active=None, once=False):
                     print(stamp, "backup written:", out.name, flush=True)
                 except (OSError, sqlite3.Error) as e:
                     freshness.notify("Polestar backup failed", f"database backup failed ({type(e).__name__})")
+        try:
+            from . import report
+            rep = report.maybe_run_scheduled(db, cfg, notify=freshness.notify)
+            if rep:
+                gen = [r["period"] for r in rep["results"] if r["status"] == "generated"]
+                failed = [r["period"] for r in rep["results"] if r["status"] == "failed"]
+                if gen or rep["graded"] or failed:
+                    print(stamp, "scheduled reports:",
+                          f"generated={gen}" if gen else "",
+                          f"graded={rep['graded']}" if rep["graded"] else "",
+                          f"failed={failed}" if failed else "", flush=True)
+        except (RuntimeError, sqlite3.Error, ValueError) as e:
+            print(stamp, "report scheduler error:", _format_error(e), flush=True)
         time.sleep(wait if wait is not None else (active if is_active(db) else idle))
 
 

@@ -28,6 +28,7 @@ services:
       REPORT_PROVIDER: ${REPORT_PROVIDER:-}
       REPORT_MODEL: ${REPORT_MODEL:-}
       REPORT_BASE_URL: ${REPORT_BASE_URL:-}
+      REPORT_SCHEDULE: ${REPORT_SCHEDULE:-}
     volumes:
       - ${DATA_DIR:-telemetry}:/data
     healthcheck:
@@ -53,6 +54,7 @@ services:
       REPORT_PROVIDER: ${REPORT_PROVIDER:-}
       REPORT_MODEL: ${REPORT_MODEL:-}
       REPORT_BASE_URL: ${REPORT_BASE_URL:-}
+      REPORT_SCHEDULE: ${REPORT_SCHEDULE:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}          # unset = editing off
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}  # unset = no login page
     volumes:
