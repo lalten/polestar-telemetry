@@ -160,3 +160,23 @@ def recovered():
 wait_until(recovered, "collector recovery after API outage", timeout=15)
 assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"]).returncode == 0
 print("OK: config hot-reload, stale alerting, recovery")
+
+# 6. Car Stats Viewer webhook: Basic Auth, the collector's VIN without POLESTAR_VIN, resends deduplicated
+WEBHOOK_URL = "http://webhook:8502"
+csv_ms = int(time.time() * 1000)
+csv_body = {
+    "apiVersion": "2.1",
+    "appVersion": "e2e",
+    "timestamp": csv_ms,
+    "stateOfCharge": 0.5,
+    "drivingPoints": [{"driving_point_epoch_time": csv_ms, "energy_delta": 15.0, "distance_delta": 100.0}],
+}
+assert httpx.post(WEBHOOK_URL, json=csv_body, timeout=5).status_code == 401
+for expected in (1, 0):  # the app resends whatever did not get a 200
+    r = httpx.post(WEBHOOK_URL, json=csv_body, auth=("e2e-car", "e2e-webhook-password"), timeout=5)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"new": {"carStatsViewer": expected, "carStatsViewerPoint": expected}}, r.text
+with sqlite3.connect(DB_PATH) as db:
+    vins = db.execute("SELECT DISTINCT vin FROM snapshots WHERE domain LIKE 'carStatsViewer%'").fetchall()
+assert vins == [(VIN,)], vins
+print("OK: Car Stats Viewer webhook")

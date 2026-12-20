@@ -41,6 +41,8 @@ jobs:
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      COMPOSE_PROFILES: carstatsviewer  # the optional webhook service joins the e2e stack
     steps:
       - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v4
@@ -55,7 +57,7 @@ jobs:
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=min,ignore-error=true' || '' }}
       - name: Run Docker Compose E2E tests
         run: |
-          docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml up -d --wait mock collector app app-noauth
+          docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml up -d --wait mock collector app app-noauth webhook
           docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml run --rm -T --no-deps e2e
           docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml run --rm -T --no-deps --build browser
       - name: Dump Compose logs on failure
@@ -69,7 +71,7 @@ jobs:
           DATA_DIR=$(mktemp -d)
           trap 'DATA_DIR="$DATA_DIR" PUID="$(id -u)" PGID="$(id -g)" docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml down -v --remove-orphans; rm -rf "$DATA_DIR"' EXIT
           DATA_DIR="$DATA_DIR" PUID="$(id -u)" PGID="$(id -g)" \
-            docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml up -d --wait mock collector app
+            docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml up -d --wait mock collector app webhook
           DATA_DIR="$DATA_DIR" PUID="$(id -u)" PGID="$(id -g)" \
             docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml run --rm -T --no-deps e2e
           test -f "$DATA_DIR/telemetry.db"

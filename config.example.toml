@@ -43,6 +43,12 @@ stale_hours = 6                   # env: ALERTS_STALE_HOURS (stale-data check an
 # client_secret = ""              # env: AUTH_CLIENT_SECRET
 # server_metadata_url = "https://<your-idp>/.well-known/openid-configuration"  # env: AUTH_SERVER_METADATA_URL
 
+# [carstatsviewer]
+# Car Stats Viewer webhook Basic Auth; both required, else the webhook answers 503. Secrets recommended in .env.
+# The app sends no VIN: set [polestar] vin unless the collector has already stored a car.
+# username = ""                   # env: CARSTATSVIEWER_USERNAME
+# password = ""                   # env: CARSTATSVIEWER_PASSWORD
+
 [co2]
 # g_per_kwh = 60                  # env: CO2_G_PER_KWH (grid carbon intensity; enables CO2 figures in Insights)
 

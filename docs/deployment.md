@@ -4,6 +4,7 @@
 
 - **`collector`** — polls the Polestar API, writes to `/data/telemetry.db`, sends optional freshness heartbeats/alerts, and takes automatic daily gzipped backups into `/data/backups/`.
 - **`app`** — serves the Streamlit dashboard on port `8501` (never receives your Polestar API credentials).
+- **`webhook`** (optional, `carstatsviewer` profile) — receives [Car Stats Viewer](#car-stats-viewer-webhook-optional) posts on port `8502`.
 
 Both services set `restart: unless-stopped`, include Docker health checks, and share `/data`.
 
@@ -111,6 +112,18 @@ Only aggregated figures are sent, never the VIN or coordinates.
 **On a deployed stack, trigger reports from the Report tab (under "Generate report", requires OIDC admin access) or via `docker compose exec collector python -m polestar.report`.** `docker-compose.yml` passes the report API key and `REPORT_*` settings to both `collector` and `app` (`app` still never receives your Polestar API credentials). `uv run python -m polestar.report` is for development and writes into the local file `data/telemetry.db`, not the container volume.
 
 If a run fails (for example, a missing or revoked API key), the Report tab keeps the previous report and shows a warning with the failed step. The same warning goes to stderr and, if `ALERTS_NOTIFY_URL` is set, to your phone—never database data.
+
+## Car Stats Viewer webhook (optional)
+
+[Car Stats Viewer](https://github.com/Ixam97/CarStatsViewer) runs on the car's infotainment and can POST dense telemetry to a webhook: a real-time sample every 5 seconds, a driving point about every 100 m and each finished charging session with its charge curve. The `webhook` service stores these as [snapshots](database.md#snapshot-domains) next to the Polestar API data.
+
+1. Set `CARSTATSVIEWER_USERNAME` and `CARSTATSVIEWER_PASSWORD` in `.env`. The webhook answers `503` until both are set.
+2. Check that the webhook knows your VIN. **The VIN is optional everywhere else, but the webhook needs one**, because Car Stats Viewer doesn't send it. The webhook uses `POLESTAR_VIN` if it's set, otherwise the first VIN the collector has stored. Set `POLESTAR_VIN` if you use Car Stats Viewer without Polestar API access, or if your account has more than one car (otherwise the rows may be filed under the wrong one). Until a VIN is known the webhook answers `503`: the app keeps drive points and charging sessions queued and resends them, but live readings from that time are lost.
+3. Start it: `docker compose --profile carstatsviewer up -d`. It listens on `${BIND_ADDR}:${WEBHOOK_PORT}` (default `127.0.0.1:8502`).
+4. Publish it over **HTTPS on the public internet**: Android only allows HTTPS, and the car posts over its own mobile data, so a tailnet-only address such as Tailscale Serve is unreachable. Tailscale Funnel, Cloudflare Tunnel or Caddy in front of port `8502` all work. Any path is accepted, so one rule on a hostname you already serve is enough, such as sending `/webhook` to port `8502`. Only the webhook needs to be public: the dashboard can stay private.
+5. In Car Stats Viewer, open **API settings → HTTP Webhook**: enter the HTTPS URL, the same username and password, and enable it. The telemetry type picks real-time samples, drive points, or both; drive points and charging sessions are queued in the car while offline and resent until the webhook answers `200`. **Upload Database to API** in the trip history backfills the app's whole database once; resent rows are deduplicated.
+
+Only Basic Auth protects the endpoint, so use a long random password. The webhook gets no Polestar or LLM credentials. With location sharing on in the app, the stored rows contain positions: they are covered by the same [privacy notes](database.md#privacy) as the rest of the database. Successful posts are not logged: turn on **Show status icon on main screen** in the app's webhook settings to see the connection state in the car, and run `docker compose logs -f webhook` to see failed requests.
 
 ## Troubleshooting
 

@@ -46,6 +46,7 @@ AUTH_DEFAULTS = {
     "client_secret": None,
     "server_metadata_url": None,
 }
+CARSTATSVIEWER_DEFAULTS = {"username": None, "password": None}  # webhook Basic Auth; unset = webhook off
 AIR_DEFAULTS = {
     "good": 5,
     "moderate": 15,
@@ -144,6 +145,7 @@ def load_base(path=None):
     backup = {**BACKUP_DEFAULTS, **raw.get("backup", {})}
     auth = {**AUTH_DEFAULTS, **raw.get("auth", {})}
     air = {**AIR_DEFAULTS, **raw.get("air", {})}
+    csv = {**CARSTATSVIEWER_DEFAULTS, **raw.get("carstatsviewer", {})}
     ambient_tz = (_env_str("TZ") or "").lstrip(":") or None
     tz = _env_str("TIMEZONE") or _clean_str(raw.get("timezone")) or ambient_tz or REPORT_DEFAULTS["timezone"]
     polestar_cfg = {
@@ -201,6 +203,10 @@ def load_base(path=None):
         "air": {
             "good": _env_num("AIR_GOOD", air["good"]),
             "moderate": _env_num("AIR_MODERATE", air["moderate"]),
+        },
+        "carstatsviewer": {
+            "username": _env_str("CARSTATSVIEWER_USERNAME", csv["username"]),
+            "password": _env_str("CARSTATSVIEWER_PASSWORD", csv["password"]),
         },
         "default_price": _env_float(
             "PRICING_DEFAULT_PRICE_PER_KWH", raw.get("pricing", {}).get("default_price_per_kwh")

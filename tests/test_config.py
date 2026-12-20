@@ -44,6 +44,8 @@ ALL_ENV_VARS = (
     "REPORT_MISTRAL_API_KEY",
     "REPORT_XAI_API_KEY",
     "PRICING_DEFAULT_PRICE_PER_KWH",
+    "CARSTATSVIEWER_USERNAME",
+    "CARSTATSVIEWER_PASSWORD",
 )
 
 
@@ -94,6 +96,7 @@ def test_defaults_without_file(tmp_path):
             "server_metadata_url": None,
         },
         "air": {"good": 5, "moderate": 15},
+        "carstatsviewer": {"username": None, "password": None},
         "default_price": None,
         "locations": [],
     }

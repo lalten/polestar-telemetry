@@ -16,6 +16,7 @@ See [`AGENTS.md`](../AGENTS.md) for coding rules and [Deployment](deployment.md)
 | `polestar/views.py` | Plotly figures, status badges and charging notes used by the tabs |
 | `polestar/client.py` | OAuth token cache and telemetry GETs |
 | `polestar/collect.py` | Poll loop, SQLite storage deduped on `metaEventId` |
+| `polestar/webhook.py` | Car Stats Viewer webhook receiver (Starlette on uvicorn): Basic Auth, splits each POST into keyed snapshots |
 | `polestar/config.py` | `config.toml` loading, location matching, tariffs |
 | `polestar/derive.py` | Trips, charge sessions, parked drain, pricing, air quality |
 | `polestar/insights.py` | Real-world range, capacity trend, monthly costs, activity grid |

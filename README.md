@@ -2,7 +2,7 @@
 
 Collect, store and understand your Polestar 2 usage: trips, charging, battery, cabin air and weekly, monthly, quarterly and yearly written summaries, in a small self-hosted dashboard.
 
-The [Polestar Data Portal API](api.json) only returns the **current state** of the car. It has no history and no trips. This app polls it, keeps every snapshot in SQLite, derives trips and charge sessions from those snapshots, and shows them in a Streamlit dashboard.
+The [Polestar Data Portal API](api.json) only returns the **current state** of the car. It has no history and no trips. This app polls it, keeps every snapshot in SQLite, derives trips and charge sessions from those snapshots, and shows them in a Streamlit dashboard. Optionally it also receives the [Car Stats Viewer](https://github.com/Ixam97/CarStatsViewer) webhook, which posts dense telemetry from the car itself; those rows are stored but not shown on the dashboard yet ([setup](docs/deployment.md#car-stats-viewer-webhook-optional)).
 
 <p align="center"><img src="docs/img/tour.gif" alt="Tour of the dashboard: Now, Report, Trips, Charging, Battery, Insights, Path" width="720"></p>
 
@@ -18,23 +18,26 @@ The [Polestar Data Portal API](api.json) only returns the **current state** of t
 
 <sub>Screenshots use a synthetic car and made-up places; the sample report was generated from those synthetic figures.</sub>
 
-How it fits together. Both containers pull the pre-built multi-arch image (`ghcr.io/lalten/polestar-telemetry:latest`) and share one `/data` volume. Freshness alerts, daily gzipped backups and scheduled period reports run inside the collector; reports can also be triggered and scheduled from the admin-gated Report tab.
+How it fits together. The containers pull the pre-built multi-arch image (`ghcr.io/lalten/polestar-telemetry:latest`) and share one `/data` volume. Freshness alerts, daily gzipped backups and scheduled period reports run inside the collector; reports can also be triggered and scheduled from the admin-gated Report tab.
 
 ```mermaid
 flowchart LR
     api["Polestar Data Portal API<br/>read-only GETs"]
     llm["LLM provider API<br/>Anthropic, OpenAI, Gemini,<br/>Mistral or xAI"]
+    csv["Car Stats Viewer<br/>in-car app"]
     subgraph host["One machine: Docker Compose"]
         direction LR
         collector["collector<br/>polestar/collect.py<br/>+ heartbeat, backup & report scheduler"]
         db[("SQLite (WAL)<br/>/data/telemetry.db<br/>optional config.toml")]
         derive["derive / insights /<br/>charging / stats<br/>(computed on read)"]
         app["Streamlit dashboard<br/>app.py, port 8501<br/>+ admin report trigger"]
+        webhook["webhook (optional)<br/>polestar/webhook.py, port 8502"]
         backups[("/data/backups<br/>gzip, keep 14")]
     end
     you(["You<br/>browser or phone"])
 
     api --> collector --> db --> derive --> app --> you
+    csv -- "HTTPS POST,<br/>Basic Auth" --> webhook --> db
     collector -. "online backup" .-> backups
     collector -- "aggregates only,<br/>HTTPS API key" --> llm
     app -- "manual trigger<br/>(OIDC admin)" --> llm
@@ -44,16 +47,16 @@ flowchart LR
     classDef gold fill:#F6BE00,stroke:#F6BE00,color:#000
     classDef grey fill:#ECECE7,stroke:#75787B,color:#000
     classDef dark fill:#53565A,stroke:#53565A,color:#fff
-    class collector,app accent
+    class collector,app,webhook accent
     class report gold
     class derive grey
     class db,backups dark
-    class api,llm,you grey
+    class api,llm,you,csv grey
     style host fill:#FFFFFF,stroke:#B1B3B3,stroke-dasharray:4 4,color:#53565A
     linkStyle default stroke:#75787B,stroke-width:1.5px
 ```
 
-Python 3.11 or newer (developed on 3.15), SQLite, Streamlit, Plotly. Runs on a laptop for development and in two containers (collector and dashboard) via Docker Compose.
+Python 3.11 or newer (developed on 3.15), SQLite, Streamlit, Plotly. Runs on a laptop for development and in two containers (collector and dashboard), plus an optional webhook receiver, via Docker Compose.
 
 ## Quick start
 
@@ -95,7 +98,7 @@ uv run python -m polestar.serve             # dashboard on http://localhost:8501
 | [The dashboard](docs/dashboard.md) | What each tab shows and how the data behaves |
 | [Database](docs/database.md) | The SQLite schema as a diagram, who writes each table, and the keys that outlive the data |
 | [Data exports](docs/data-export.md) | Polestar Data Portal exports (`vts.json`, `chronos.json`, `request_rvdc`), Journey Log exports, and route-tracking alternatives |
-| [Deployment](docs/deployment.md) | Containers, boot persistence, login page, backups, updates, period reports, troubleshooting |
+| [Deployment](docs/deployment.md) | Containers, boot persistence, login page, backups, updates, period reports, Car Stats Viewer webhook, troubleshooting |
 | [Development](docs/development.md) | Tests, README images, code layout |
 | [`SECURITY.md`](SECURITY.md) | What to know before exposing the dashboard, and how to report a vulnerability |
 | [`AGENTS.md`](AGENTS.md) | Working rules and invariants for coding agents |

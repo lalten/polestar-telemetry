@@ -1,3 +1,4 @@
+# Needs COMPOSE_PROFILES=carstatsviewer (set in CI) so the optional webhook service runs too.
 services:
   mock:
     image: ${E2E_IMAGE:-polestar-telemetry:ci}
@@ -49,6 +50,16 @@ services:
       retries: 15
       start_period: 5s
 
+  webhook:
+    image: ${E2E_IMAGE:-polestar-telemetry:ci}
+    environment:  # no POLESTAR_VIN: rows go to the VIN the collector stored
+      CARSTATSVIEWER_USERNAME: e2e-car
+      CARSTATSVIEWER_PASSWORD: e2e-webhook-password  # betterleaks:allow (test value)
+    healthcheck:
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
   app-noauth:
     image: ${E2E_IMAGE:-polestar-telemetry:ci}
     environment:
@@ -72,6 +83,8 @@ services:
       collector:
         condition: service_healthy
       app:
+        condition: service_healthy
+      webhook:
         condition: service_healthy
     environment:
       REPORT_PROVIDER: openai
