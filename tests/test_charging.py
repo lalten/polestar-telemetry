@@ -25,7 +25,7 @@ def test_amp_check_and_next_timer_start() -> None:
 
 
 def test_price_at_windows_and_toml_tariffs(tmp_path: Path) -> None:
-    loc = {"price_per_kwh": 0.25, "tariff": [{"from": "23:00", "to": "07:00", "price_per_kwh": 0.15}]}
+    loc: config.Pricing = {"price_per_kwh": 0.25, "tariff": [{"from": "23:00", "to": "07:00", "price_per_kwh": 0.15}]}
     assert config.price_at(loc, dt.datetime(2026, 1, 1, 23, 30)) == 0.15  # crosses midnight
     assert config.price_at(loc, dt.datetime(2026, 1, 1, 3, 0)) == 0.15
     assert config.price_at(loc, dt.datetime(2026, 1, 1, 12, 0)) == 0.25
@@ -84,7 +84,7 @@ def test_plug_issue_only_reports_exceptions() -> None:
 
 
 def test_cheapest_price_and_next_cheaper_start() -> None:
-    loc = {"price_per_kwh": 0.25, "tariff": [{"from": "23:00", "to": "07:00", "price_per_kwh": 0.15}]}
+    loc: config.Pricing = {"price_per_kwh": 0.25, "tariff": [{"from": "23:00", "to": "07:00", "price_per_kwh": 0.15}]}
     assert config.cheapest_price(loc) == 0.15 and config.cheapest_price({"price_per_kwh": 0.3}) == 0.3
     noon = dt.datetime(2026, 11, 11, 12, 0)
     assert config.next_cheaper_start(loc, noon) == dt.datetime(2026, 11, 11, 23, 0)
@@ -93,10 +93,10 @@ def test_cheapest_price_and_next_cheaper_start() -> None:
 
 
 def test_next_cheaper_start_peak_and_day_boundaries() -> None:
-    peak = {"price_per_kwh": 0.20, "tariff": [{"from": "17:00", "to": "20:00", "price_per_kwh": 0.45}]}
+    peak: config.Pricing = {"price_per_kwh": 0.20, "tariff": [{"from": "17:00", "to": "20:00", "price_per_kwh": 0.45}]}
     assert config.next_cheaper_start(peak, dt.datetime(2026, 11, 11, 18, 30)) == dt.datetime(2026, 11, 11, 20, 0)
     assert config.next_cheaper_start(peak, dt.datetime(2026, 11, 11, 16, 0)) is None
-    weekday = {
+    weekday: config.Pricing = {
         "price_per_kwh": 0.20,
         "tariff": [
             {"from": "08:00", "to": "08:00", "days": ["mon", "tue", "wed", "thu", "fri"], "price_per_kwh": 0.40}
@@ -147,8 +147,8 @@ def test_session_median_amps() -> None:
     assert derive.charge_sessions(b).loc[0, "median_amps"] == 20
 
 
-HOME = {"price_per_kwh": 0.2142, "tariff": [{"from": "00:00", "to": "08:00", "price_per_kwh": 0.1589}]}
-WEEKEND = {
+HOME: config.Pricing = {"price_per_kwh": 0.2142, "tariff": [{"from": "00:00", "to": "08:00", "price_per_kwh": 0.1589}]}
+WEEKEND: config.Pricing = {
     "price_per_kwh": 0.225,
     "tariff": [{"from": "00:00", "to": "00:00", "days": ["sat", "sun"], "price_per_kwh": 0.169}],
 }

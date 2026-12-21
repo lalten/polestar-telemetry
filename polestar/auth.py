@@ -15,10 +15,19 @@ import sqlite3
 import tempfile
 from collections.abc import Mapping
 from contextlib import closing
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 from . import config
 from .collect import connect
+
+Role = Literal["admin", "viewer"]
+
+
+class User(TypedDict):
+    email: str
+    is_admin: bool
+    added_at: str
+
 
 MAX_EMAIL = 254
 OIDC_KEYS = ("redirect_uri", "cookie_secret", "client_id", "client_secret", "server_metadata_url")
@@ -131,12 +140,12 @@ def display_name(user: Mapping[str, Any] | None = None) -> str:
     return ""
 
 
-def list_users(db: sqlite3.Connection) -> list[dict[str, Any]]:
+def list_users(db: sqlite3.Connection) -> list[User]:
     rows = db.execute("SELECT email, is_admin, added_at FROM users ORDER BY is_admin DESC, email ASC").fetchall()
     return [{"email": r[0], "is_admin": bool(r[1]), "added_at": r[2]} for r in rows]
 
 
-def get_user(db: sqlite3.Connection, email: str | None) -> dict[str, Any] | None:
+def get_user(db: sqlite3.Connection, email: str | None) -> User | None:
     norm = normalize_email(email)
     row = db.execute("SELECT email, is_admin, added_at FROM users WHERE email = ?", (norm,)).fetchone()
     if row is None:
@@ -180,7 +189,7 @@ def remove_user(
 
 def current_role(
     db_path: str | os.PathLike[str], user: Mapping[str, Any] | None = None, cfg: config.Config | None = None
-) -> str | None:
+) -> Role | None:
     if not configured():
         return None
     email = user_email(user)

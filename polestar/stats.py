@@ -8,7 +8,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -33,15 +33,21 @@ def last_full_week(now: dt.datetime) -> str:
     return last_full("week", now)
 
 
-KINDS = ("week", "month", "quarter", "year")
-_PATTERNS = {"week": r"\d{4}-W\d{2}", "month": r"\d{4}-\d{2}", "quarter": r"\d{4}-Q[1-4]", "year": r"\d{4}"}
+Kind = Literal["week", "month", "quarter", "year"]
+KINDS: tuple[Kind, ...] = ("week", "month", "quarter", "year")
+_PATTERNS: dict[Kind, str] = {
+    "week": r"\d{4}-W\d{2}",
+    "month": r"\d{4}-\d{2}",
+    "quarter": r"\d{4}-Q[1-4]",
+    "year": r"\d{4}",
+}
 
 
-def kind_of(pid: str) -> str:
+def kind_of(pid: str) -> Kind:
     return bounds(pid)[0]
 
 
-def bounds(pid: str) -> tuple[str, dt.date, dt.date]:
+def bounds(pid: str) -> tuple[Kind, dt.date, dt.date]:
     """(kind, first local day, first day after the period) for a period id."""
     kind = next((k for k, pat in _PATTERNS.items() if re.fullmatch(pat, pid)), None)
     if kind is None:
@@ -59,7 +65,7 @@ def bounds(pid: str) -> tuple[str, dt.date, dt.date]:
     return kind, start, dt.date(year + (nxt - 1) // 12, (nxt - 1) % 12 + 1, 1)
 
 
-def period_id(kind: str, day: dt.date) -> str:
+def period_id(kind: Kind, day: dt.date) -> str:
     """Id of the period of `kind` that contains `day`."""
     if kind == "week":
         return week_id(day)
@@ -75,7 +81,7 @@ def previous(pid: str) -> str:
     return period_id(kind, start - dt.timedelta(days=1))
 
 
-def last_full(kind: str, now: dt.datetime) -> str:
+def last_full(kind: Kind, now: dt.datetime) -> str:
     """Id of the most recent period of `kind` that has ended at `now`."""
     return previous(period_id(kind, now.date()))
 
@@ -92,7 +98,7 @@ def label(pid: str) -> str:
     return f"{pid[-2:]} {pid[:4]}" if kind == "quarter" else pid
 
 
-def periods_with_data(trips: pd.DataFrame, sessions: pd.DataFrame, kind: str, tz: dt.tzinfo | str) -> list[str]:
+def periods_with_data(trips: pd.DataFrame, sessions: pd.DataFrame, kind: Kind, tz: dt.tzinfo | str) -> list[str]:
     """Ids of periods of `kind` that have at least one trip or charge session, newest first."""
     if kind not in KINDS:
         raise ValueError(f"unknown period kind: {kind!r}")

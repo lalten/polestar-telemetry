@@ -11,7 +11,7 @@ import os
 import sqlite3
 from bisect import bisect_left
 from contextlib import closing
-from typing import Any, Literal
+from typing import Literal
 
 import pandas as pd
 
@@ -307,7 +307,7 @@ def idle_drain(battery: pd.DataFrame, trip_table: pd.DataFrame, tz: dt.tzinfo | 
     return out.groupby("date", as_index=False)[["soc_lost_pct"]].sum()
 
 
-def _tou_cost(readings: pd.DataFrame, loc: dict[str, Any], tz: dt.tzinfo | str) -> tuple[float, float]:
+def _tou_cost(readings: pd.DataFrame, loc: config.Location, tz: dt.tzinfo | str) -> tuple[float, float]:
     """Cost of one session under time-of-use tariffs: each reading interval's energy (trapezoid of the
     reported power) is split into one-minute steps and priced at the tariff in force at that local time."""
     r = readings.sort_values("time")

@@ -6,11 +6,13 @@ import datetime as dt
 import json
 import sqlite3
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
 import pandas as pd
 
 from . import config
+
+IssueLevel = Literal["info", "warn", "error"]
 
 
 def latest_payload(db: sqlite3.Connection, domain: str, vin: str | None = None) -> dict[str, Any] | None:
@@ -67,7 +69,7 @@ def amp_check(limit_a: float | None, actual_a: float | None, tolerance: float = 
 
 def plug_issue(
     b: Mapping[str, Any] | pd.Series, target: float | None, timer_start: dt.datetime | None
-) -> tuple[str, str] | None:
+) -> tuple[IssueLevel, str] | None:
     """Exception while plugged in, as (level, text), or None when all is as expected.
 
     Waiting for a schedule is normal ('info'); idle below target with no schedule is not ('warn')."""
