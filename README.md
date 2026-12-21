@@ -18,7 +18,7 @@ The [Polestar Data Portal API](api.json) only returns the **current state** of t
 
 <sub>Screenshots use a synthetic car and made-up places; the sample report was generated from those synthetic figures.</sub>
 
-How it fits together. The containers pull the pre-built multi-arch image (`ghcr.io/lalten/polestar-telemetry:latest`) and share one `/data` volume. Freshness alerts, daily gzipped backups and scheduled period reports run inside the collector; reports can also be triggered and scheduled from the admin-gated Report tab.
+How it fits together. The containers pull the pre-built multi-arch image (`ghcr.io/lalten/polestar-telemetry:latest`) and share one `/data` volume. Freshness alerts, daily gzipped backups and scheduled period reports run inside the collector; admins can also trigger reports from the Report tab and set their schedule in the Settings tab.
 
 ```mermaid
 flowchart LR

@@ -534,6 +534,8 @@ def test_report_schedule_can_be_updated_as_admin(app: AppTest, demo_db: str) -> 
     try:
         at = app.run()
         assert not at.exception
+        in_tabs = {t.label for t in at.tabs if any(w.key == "report_sched_enabled" for w in t.toggle)}
+        assert in_tabs == {"Settings"}
         at.toggle(key="report_sched_enabled").set_value(False).run()
         next(b for b in at.button if b.label == "Save schedule").click().run()
         assert not at.exception

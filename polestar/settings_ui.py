@@ -307,6 +307,48 @@ def _render_thresholds(db_path: str, cfg: config.Config, overrides: dict[str, An
             _reset(db_path, THRESHOLD_KEYS, "threshold & CO₂ settings")
 
 
+def _render_report_schedule(db_path: str, cfg: config.Config) -> None:
+    with closing(connect(db_path)) as db, st.container(border=True):
+        sched = report.effective_schedule(db)
+        if "report_sched_enabled" not in st.session_state:
+            st.session_state["report_sched_enabled"] = sched["enabled"]
+        if st.session_state.get("report_sched_cadence") not in report.SCHEDULE_CADENCES:
+            st.session_state["report_sched_cadence"] = sched["cadence"]
+        auto_on = st.toggle(
+            "Run due reports automatically",
+            key="report_sched_enabled",
+            help="The collector checks at 00:00 at the start of each interval and writes any newly ended period that has data.",
+        )
+        s1, s2 = st.columns([2, 1], vertical_alignment="bottom")
+        cadence = (
+            s1.segmented_control(
+                f"Schedule ({cfg['report']['timezone']})",
+                list(report.SCHEDULE_CADENCES),
+                format_func=str.capitalize,
+                required=True,
+                key="report_sched_cadence",
+                disabled=not auto_on,
+            )
+            or report.DEFAULT_SCHEDULE_CADENCE
+        )  # never empty: required=True
+        if s2.button("Save schedule", key="report_sched_save", width="stretch") and auth.can_edit(db_path):
+            report.set_schedule(db, auto_on, cadence)
+            msg = (
+                f"Automatic reports set to {report.SCHEDULE_DESC[cadence]} ({cfg['report']['timezone']})."
+                if auto_on
+                else "Automatic reports turned off."
+            )
+            st.session_state["settings_notice"] = ("success", msg)
+            st.rerun()
+        checked = f" · last checked {sched['last_run_date']}" if sched["last_run_date"] else ""
+        if sched["enabled"]:
+            st.caption(
+                f"{report.SCHEDULE_DESC[sched['cadence']]} {cfg['report']['timezone']}{checked}. Applies on the next collector poll."
+            )
+        else:
+            st.caption(f"Automatic reports are off{checked}. Applies on the next collector poll.")
+
+
 def _render_reports(db_path: str, cfg: config.Config, overrides: dict[str, Any]) -> None:
     st.subheader("Reports")
     rcfg = cfg["report"]
@@ -361,6 +403,8 @@ def _render_reports(db_path: str, cfg: config.Config, overrides: dict[str, Any])
             disabled=not any(k in overrides for k in REPORT_KEYS),
         ):
             _reset(db_path, REPORT_KEYS, "report settings")
+    if rcfg["enabled"]:
+        _render_report_schedule(db_path, cfg)
 
 
 def _secret_status(key: str, overrides: dict[str, Any], base_value: object) -> str:
