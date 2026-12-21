@@ -200,10 +200,6 @@ def list_reports(db: sqlite3.Connection, kind: stats.Kind | None = None) -> list
     return sorted(out, key=lambda r: stats.bounds(r["week"])[1], reverse=True)
 
 
-def list_weeks(db: sqlite3.Connection) -> list[ReportInfo]:
-    return list_reports(db, "week")
-
-
 MAX_CATCHUP = {"week": 4, "month": 3, "quarter": 2, "year": 1}
 
 
@@ -388,25 +384,6 @@ def call_llm(
             client.close()
 
 
-def generate(
-    db: sqlite3.Connection,
-    pid: str,
-    model: str | None = None,
-    force: bool = False,
-    provider: str | None = None,
-    base_url: str | None = None,
-    http: httpx.Client | None = None,
-) -> str:
-    """Create and store the report for period `pid` via the configured API provider. Returns the markdown."""
-    if not force and (existing := get(db, pid)):
-        return existing["markdown"]
-    prov, mod, api_key, url = resolve_provider(provider, model, base_url)
-    period_stats = stats.summary(db, pid)
-    markdown = call_llm(build_prompt(period_stats), prov, mod, api_key, base_url=url, http=http)
-    store(db, pid, markdown, period_stats, f"{prov}/{mod}")
-    return markdown
-
-
 def has_api_key(cfg: config.Config | None = None) -> bool:
     """True if at least one LLM provider API key is set in the environment, `.env`, or `config.toml`."""
     load_dotenv()
@@ -430,12 +407,7 @@ SCHEDULE_WHEN = {
     "quarterly": "on the 1st of each quarter at 00:00",
     "yearly": "on 1 Jan at 00:00",
 }
-_CADENCE_TO_KIND: dict[Cadence, stats.Kind] = {
-    "weekly": "week",
-    "monthly": "month",
-    "quarterly": "quarter",
-    "yearly": "year",
-}
+_KIND_OF: dict[str, stats.Kind] = {adj: kind for kind, adj in ADJ.items()}
 
 
 def _parse_cadence(val: object) -> Cadence:
@@ -451,14 +423,14 @@ def schedule_interval_start(cadence: Cadence, day: dt.date) -> dt.date:
     """Local start date of the schedule interval containing `day`."""
     if cadence == "daily":
         return day
-    return stats.bounds(stats.period_id(_CADENCE_TO_KIND[cadence], day))[1]
+    return stats.bounds(stats.period_id(_KIND_OF[cadence], day))[1]
 
 
 def next_schedule_on_or_after(cadence: Cadence, day: dt.date) -> dt.date:
     """Earliest local date on or after `day` when `cadence` runs."""
     if cadence == "daily":
         return day
-    _, start, end = stats.bounds(stats.period_id(_CADENCE_TO_KIND[cadence], day))
+    _, start, end = stats.bounds(stats.period_id(_KIND_OF[cadence], day))
     return start if start == day else end
 
 
@@ -582,18 +554,11 @@ def run_due(
     """Generate all due periods."""
     resolve_provider(provider, model, base_url)
     now = now or _now()
-    results = []
-    for pid in due(db, now):
-        results.append(run_period(db, pid, model=model, force=False, provider=provider, base_url=base_url, http=http))
-    return {"results": results}
+    return {"results": [run_period(db, pid, model, False, provider, base_url, http) for pid in due(db, now)]}
 
 
 def _now() -> dt.datetime:
     return dt.datetime.now(ZoneInfo(config.load()["report"]["timezone"]))
-
-
-def _default_week() -> str:
-    return stats.last_full_week(_now())
 
 
 def main() -> None:
@@ -628,11 +593,9 @@ def main() -> None:
     if args.due:
         print("\n".join(due(db, _now())))
     else:
-        pid = args.period or _default_week()
-        try:
-            generate(db, pid, args.model, args.force, args.provider)
-        except RuntimeError as e:
-            sys.exit(str(e))
+        pid = args.period or stats.last_full("week", _now())
+        if error := run_period(db, pid, args.model, args.force, args.provider)["error"]:
+            sys.exit(error)
         print(f"stored {pid}")
 
 
