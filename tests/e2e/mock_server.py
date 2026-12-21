@@ -20,7 +20,7 @@ T1 = T0 + 900
 
 OIDC_KEY = RSAKey.generate_key(2048, parameters={"kid": "e2e", "use": "sig", "alg": "RS256"})
 OIDC_CLIENT_ID = "e2e-client"
-OIDC_REDIRECT_URI = "http://app:8501/oauth2callback"
+OIDC_REDIRECT_URI = "http://localhost:8501/oauth2callback"
 OIDC_USER = "admin@example.com"
 OIDC_CODES = {}
 FAIL_API = False
@@ -115,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
                 200,
                 {
                     "issuer": "http://mock:8080",
-                    "authorization_endpoint": "http://mock:8080/oidc/authorize",
+                    "authorization_endpoint": "http://localhost:8080/oidc/authorize",  # opened by the host browser
                     "token_endpoint": "http://mock:8080/oidc/token",
                     "jwks_uri": "http://mock:8080/oidc/jwks",
                     "response_types_supported": ["code"],

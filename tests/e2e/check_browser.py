@@ -1,13 +1,19 @@
-"""Playwright browser E2E checks for fail-closed auth, OIDC login, live data, and RBAC."""
+# /// script
+# dependencies = ["playwright"]
+# ///
+"""Playwright browser E2E checks for fail-closed auth, OIDC login, live data, and RBAC.
+
+Runs on the host against the Compose stack, using the installed Google Chrome.
+"""
 
 import json
 import urllib.request
 
 from playwright.sync_api import sync_playwright
 
-APP_URL = "http://app:8501"
-NOAUTH_URL = "http://app-noauth:8501"
-MOCK_URL = "http://mock:8080"
+APP_URL = "http://localhost:8501"
+NOAUTH_URL = "http://localhost:8503"
+MOCK_URL = "http://localhost:8080"
 
 
 def set_oidc_user(email: str) -> None:
@@ -22,7 +28,7 @@ def set_oidc_user(email: str) -> None:
 
 
 with sync_playwright() as p:
-    browser = p.chromium.launch()
+    browser = p.chromium.launch(channel="chrome")
     try:
         # 1. Fail-closed when AUTH_* is not configured
         ctx = browser.new_context()

@@ -5,6 +5,8 @@ services:
     command: ["python", "/mock/mock_server.py"]
     volumes:
       - ./tests/e2e/mock_server.py:/mock/mock_server.py:ro
+    ports:  # for check_browser.py on the host
+      - "127.0.0.1:8080:8080"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/_mock/health', timeout=2)"]
       interval: 1s
@@ -39,7 +41,7 @@ services:
     environment:
       TIMEZONE: UTC
       AUTH_ADMINS: admin@example.com
-      AUTH_REDIRECT_URI: http://app:8501/oauth2callback
+      AUTH_REDIRECT_URI: http://localhost:8501/oauth2callback
       AUTH_COOKIE_SECRET: e2e-cookie-secret-not-for-production
       AUTH_CLIENT_ID: e2e-client
       AUTH_CLIENT_SECRET: e2e-client-secret
@@ -66,6 +68,8 @@ services:
       TIMEZONE: UTC
     volumes:
       - ${DATA_DIR:-telemetry}:/data
+    ports:  # for check_browser.py on the host
+      - "127.0.0.1:8503:8501"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=5)"]
       interval: 2s
@@ -94,21 +98,4 @@ services:
     volumes:
       - ./tests/e2e:/e2e:ro
       - ${DATA_DIR:-telemetry}:/data
-    restart: "no"
-
-  browser:
-    # Pulled, not built: CI pre-pulls it in the background; the image ships browsers but not the Python package.
-    image: mcr.microsoft.com/playwright/python:v1.52.0-noble
-    command: ["sh", "-c", "pip install -q --root-user-action=ignore playwright==1.52.0 && python /e2e/check_browser.py"]
-    depends_on:
-      mock:
-        condition: service_healthy
-      collector:
-        condition: service_healthy
-      app:
-        condition: service_healthy
-      app-noauth:
-        condition: service_healthy
-    volumes:
-      - ./tests/e2e:/e2e:ro
     restart: "no"
