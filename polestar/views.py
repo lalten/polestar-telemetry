@@ -453,6 +453,16 @@ def empty(msg: str, icon: str = ":material/hourglass_empty:") -> None:
     st.info(msg, icon=icon)
 
 
+NOTICE_ICONS = {"success": "check_circle", "warning": "warning", "error": "error"}
+
+
+def notice(key: str) -> None:
+    """Show, once, the (level, message) stored in the session under `key` before the last rerun."""
+    if stored := st.session_state.pop(key, None):
+        level, msg = stored
+        getattr(st, level)(msg, icon=f":material/{NOTICE_ICONS[level]}:")
+
+
 def chips(
     exterior: pd.DataFrame, health: pd.DataFrame, pre: pd.DataFrame, cfg: config.Config, driving: bool = False
 ) -> tuple[str, str | None]:
