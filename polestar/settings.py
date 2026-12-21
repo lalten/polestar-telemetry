@@ -6,7 +6,9 @@ import math
 import os
 import re
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
+from typing import Any, TypeGuard
 from urllib.parse import urlparse
 from urllib.request import pathname2url
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -18,7 +20,7 @@ VALID_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 # Registry of all UI-editable settings (bootstrap keys db_path, auth.*, backup.dir are excluded).
-SPECS = {
+SPECS: dict[str, dict[str, Any]] = {
     "timezone": {"type": "timezone", "secret": False},
     "battery_kwh": {"type": "float", "min": 40.0, "max": 150.0, "secret": False},
     "polestar.vin": {"type": "str", "nullable": True, "max_len": 64, "no_whitespace": True, "secret": False},
@@ -54,17 +56,17 @@ SPECS = {
 }
 
 
-def is_secret(key):
+def is_secret(key: str) -> bool:
     """True if the setting key stores a secret credential or webhook URL."""
     spec = SPECS.get(key)
     return bool(spec and spec.get("secret"))
 
 
-def _is_number(value):
+def _is_number(value: object) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def _validate_url(key, value):
+def _validate_url(key: str, value: object) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
@@ -78,7 +80,7 @@ def _validate_url(key, value):
     return text
 
 
-def _validate_num_bounds(key, value, spec):
+def _validate_num_bounds(key: str, value: float, spec: dict[str, Any]) -> None:
     if "min" in spec and value < spec["min"]:
         raise ValueError(f"{key} must be at least {spec['min']}")
     if "gt" in spec and value <= spec["gt"]:
@@ -87,7 +89,7 @@ def _validate_num_bounds(key, value, spec):
         raise ValueError(f"{key} must be at most {spec['max']}")
 
 
-def _validate_tariff(loc_name, idx, tariff):
+def _validate_tariff(loc_name: str, idx: int, tariff: object) -> dict[str, Any]:
     if not isinstance(tariff, dict):
         raise ValueError(f"location {loc_name!r} tariff #{idx + 1} must be an object")
     frm = str(tariff.get("from", "")).strip()
@@ -118,7 +120,7 @@ def _validate_tariff(loc_name, idx, tariff):
     return out
 
 
-def _validate_locations(value):
+def _validate_locations(value: object) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise ValueError("locations must be a list of location objects")
     out = []
@@ -179,7 +181,7 @@ def _validate_locations(value):
     return out
 
 
-def validate_value(key, value):
+def validate_value(key: str, value: Any) -> Any:
     """Validate and normalize a setting value against SPECS."""
     if key not in SPECS:
         raise ValueError(f"Unknown or non-UI-editable setting: {key!r}")
@@ -262,7 +264,7 @@ def validate_value(key, value):
     raise ValueError(f"Unsupported setting type for {key!r}: {kind!r}")
 
 
-def load_overrides(db):
+def load_overrides(db: sqlite3.Connection) -> dict[str, Any]:
     """Return {key: decoded_value} for all known UI settings stored in the database."""
     try:
         rows = db.execute("SELECT key, value FROM settings").fetchall()
@@ -276,7 +278,7 @@ def load_overrides(db):
     return out
 
 
-def load_overrides_from_path(db_path):
+def load_overrides_from_path(db_path: str | os.PathLike[str] | None) -> dict[str, Any]:
     """Safely read UI setting overrides from a SQLite path; returns {} if missing."""
     if not db_path or not os.path.exists(db_path):
         return {}
@@ -288,12 +290,12 @@ def load_overrides_from_path(db_path):
         return {}
 
 
-def set_setting(db, key, value):
+def set_setting(db: sqlite3.Connection, key: str, value: Any) -> dict[str, Any]:
     """Validate and persist a single UI setting override."""
     return set_many(db, {key: value})
 
 
-def set_many(db, items):
+def set_many(db: sqlite3.Connection, items: dict[str, Any]) -> dict[str, Any]:
     """Validate all items first, then persist them atomically."""
     validated = {key: validate_value(key, value) for key, value in items.items()}
     now = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
@@ -307,12 +309,12 @@ def set_many(db, items):
     return validated
 
 
-def clear_setting(db, key):
+def clear_setting(db: sqlite3.Connection, key: str) -> None:
     """Delete a single UI setting override so env/config.toml/default takes effect again."""
     clear_many(db, (key,))
 
 
-def clear_many(db, keys):
+def clear_many(db: sqlite3.Connection, keys: Iterable[str]) -> None:
     """Delete multiple UI setting overrides atomically."""
     key_list = list(keys)
     for key in key_list:

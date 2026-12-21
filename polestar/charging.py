@@ -4,11 +4,16 @@ Settings come from the `pdp-charging/*` endpoints (stored as snapshots like ever
 
 import datetime as dt
 import json
+import sqlite3
+from collections.abc import Mapping
+from typing import Any
+
+import pandas as pd
 
 from . import config
 
 
-def latest_payload(db, domain, vin=None):
+def latest_payload(db: sqlite3.Connection, domain: str, vin: str | None = None) -> dict[str, Any] | None:
     v = config.resolve_vin(db, vin)
     row = (
         db.execute(
@@ -20,24 +25,24 @@ def latest_payload(db, domain, vin=None):
     return json.loads(row[0]) if row else None
 
 
-def target_soc(payload):
+def target_soc(payload: dict[str, Any] | None) -> float | None:
     return ((payload or {}).get("targetSoc") or {}).get("batteryChargeTargetLevel")
 
 
-def amp_limit(payload):
+def amp_limit(payload: dict[str, Any] | None) -> float | None:
     return ((payload or {}).get("ampLimit") or {}).get("ampLimit")
 
 
-def _hm(t):
+def _hm(t: dict[str, Any]) -> tuple[int, int]:
     return int(t.get("hour") or 0), int(t.get("minute") or 0)  # minute is omitted when 0
 
 
-def _tz(t):
+def _tz(t: dict[str, Any]) -> dt.timezone | None:
     off = (t.get("timeZone") or {}).get("offsetMinutes")
     return dt.timezone(dt.timedelta(minutes=off)) if off is not None else None
 
 
-def next_timer_start(charge_timer, now):
+def next_timer_start(charge_timer: dict[str, Any] | None, now: dt.datetime) -> dt.datetime | None:
     """Start of the next window of an activated global charge timer, or None."""
     gt = (charge_timer or {}).get("globalChargeTimer") or {}
     if not gt.get("activated") or not gt.get("start"):
@@ -53,14 +58,16 @@ def next_timer_start(charge_timer, now):
     return None
 
 
-def amp_check(limit_a, actual_a, tolerance=0.85):
+def amp_check(limit_a: float | None, actual_a: float | None, tolerance: float = 0.85) -> tuple[float, float] | None:
     """(limit, actual) when charging well below the amp limit set in the car, else None."""
     if limit_a and actual_a and actual_a < limit_a * tolerance:
         return float(limit_a), float(actual_a)
     return None
 
 
-def plug_issue(b, target, timer_start):
+def plug_issue(
+    b: Mapping[str, Any] | pd.Series, target: float | None, timer_start: dt.datetime | None
+) -> tuple[str, str] | None:
     """Exception while plugged in, as (level, text), or None when all is as expected.
 
     Waiting for a schedule is normal ('info'); idle below target with no schedule is not ('warn')."""

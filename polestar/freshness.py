@@ -6,6 +6,7 @@ This is the time of the last poll that fetched anything, not the newest event: a
 new events for hours while the collector is healthy."""
 
 import argparse
+import sqlite3
 import sys
 import time
 
@@ -16,12 +17,12 @@ from . import config
 TIMEOUT = 20
 
 
-def age_seconds(db, now=None):
+def age_seconds(db: sqlite3.Connection, now: float | None = None) -> int | None:
     row = db.execute("SELECT last_ok FROM poll_status WHERE id = 1").fetchone()
     return None if row is None else max(0, int((time.time() if now is None else now) - row[0]))
 
 
-def notify(title, message, url=None, http=None):
+def notify(title: str, message: str, url: str | None = None, http: httpx.Client | None = None) -> None:
     """Print to stderr and, when ALERTS_NOTIFY_URL / [alerts] notify_url (or `url`) is set, POST ntfy-style. Never pass DB data."""
     print(f"{title}: {message}", file=sys.stderr, flush=True)
     target = (config.load()["alerts"]["notify_url"] or "") if url is None else url
@@ -36,7 +37,7 @@ def notify(title, message, url=None, http=None):
         pass
 
 
-def ping_heartbeat(url, suffix="", http=None):
+def ping_heartbeat(url: str | None, suffix: str = "", http: httpx.Client | None = None) -> None:
     """GET a Healthchecks.io-style ping URL (with optional `/fail` suffix)."""
     if not url:
         return
@@ -50,7 +51,15 @@ def ping_heartbeat(url, suffix="", http=None):
         pass
 
 
-def check_and_notify(db, cfg, was_stale=False, heartbeat_url=None, notify_url=None, now=None, http=None):
+def check_and_notify(
+    db: sqlite3.Connection,
+    cfg: config.Config,
+    was_stale: bool = False,
+    heartbeat_url: str | None = None,
+    notify_url: str | None = None,
+    now: float | None = None,
+    http: httpx.Client | None = None,
+) -> bool:
     """Check poll freshness, ping ALERTS_HEARTBEAT_URL / [alerts] heartbeat_url, and notify on stale/recovery transitions.
 
     Returns the new `stale` boolean state. Before the first successful poll, does nothing."""
@@ -79,7 +88,7 @@ def check_and_notify(db, cfg, was_stale=False, heartbeat_url=None, notify_url=No
     return False
 
 
-def main():
+def main() -> None:
     from . import collect
 
     ap = argparse.ArgumentParser()

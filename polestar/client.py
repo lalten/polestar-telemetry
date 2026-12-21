@@ -4,6 +4,7 @@ import math
 import time
 from datetime import UTC
 from email.utils import parsedate_to_datetime
+from typing import Any, Protocol
 
 import httpx
 from dotenv import load_dotenv
@@ -44,7 +45,7 @@ PATHS = {
 VEHICLES_TTL = 86400  # 24 hours
 
 
-def parse_retry_after(value, now=None):
+def parse_retry_after(value: str | None, now: float | None = None) -> float | None:
     """Parse a Retry-After header (delay-seconds or HTTP-date) into seconds, or None if invalid."""
     if not value:
         return None
@@ -69,17 +70,25 @@ def parse_retry_after(value, now=None):
 DEFAULT_ENDPOINT = config.DEFAULT_M2M_ENDPOINT
 
 
+class Client(Protocol):
+    """What the poll loop needs: PolestarClient, or a fake in tests."""
+
+    def vehicles(self) -> dict[str, Any]: ...
+
+    def telemetry(self, vin: str, domain: str) -> dict[str, Any]: ...
+
+
 class PolestarClient:
     def __init__(
         self,
-        base_url=None,
-        client_id=None,
-        secret=None,
-        http=None,
-        account_id=None,
-        cfg=None,
-        allow_unconfigured=False,
-    ):
+        base_url: str | None = None,
+        client_id: str | None = None,
+        secret: str | None = None,
+        http: httpx.Client | None = None,
+        account_id: str | None = None,
+        cfg: config.Config | None = None,
+        allow_unconfigured: bool = False,
+    ) -> None:
         load_dotenv()
         pcfg = (cfg if cfg is not None else config.load())["polestar"]
         self._explicit = {
@@ -98,17 +107,17 @@ class PolestarClient:
             )
         self.account_id = account_id or pcfg["account_id"] or self.client_id
         self.http = http or httpx.Client(timeout=30)
-        self._token = None
+        self._token: str | None = None
         self._expires = 0.0
-        self._vehicles = None
+        self._vehicles: dict[str, Any] | None = None
         self._vehicles_expires = 0.0
 
     @property
-    def configured(self):
+    def configured(self) -> bool:
         """True when both client_id and secret are present."""
         return bool(self.client_id and self.secret)
 
-    def sync_config(self, pcfg):
+    def sync_config(self, pcfg: dict[str, Any]) -> bool:
         """Refresh credentials/endpoint from config; clears cached token and vehicles on change."""
         new_base = (
             (self._explicit["base_url"] or pcfg["m2m_endpoint"] or DEFAULT_ENDPOINT).rstrip("/").removesuffix("/token")
@@ -133,7 +142,7 @@ class PolestarClient:
             return True
         return False
 
-    def _auth(self):
+    def _auth(self) -> str:
         if self._token and time.time() < self._expires - 60:
             return self._token
         r = self.http.post(
@@ -146,7 +155,7 @@ class PolestarClient:
         self._expires = time.time() + body["expiresIn"]
         return self._token
 
-    def _get(self, path, retries=3):
+    def _get(self, path: str, retries: int = 3) -> Any:
         for attempt in range(retries):
             r = self.http.get(
                 f"{self.base}{path}",
@@ -162,7 +171,7 @@ class PolestarClient:
             r.raise_for_status()
             return r.json()
 
-    def vehicles(self):
+    def vehicles(self) -> dict[str, Any]:
         vin = config.load()["vin"]
         if vin:
             return {"data": [vin]}
@@ -174,5 +183,5 @@ class PolestarClient:
             self._vehicles_expires = time.time() + VEHICLES_TTL
         return res
 
-    def telemetry(self, vin, domain):
+    def telemetry(self, vin: str, domain: str) -> dict[str, Any]:
         return self._get(f"/v1/vehicles/{vin}/{PATHS.get(domain, f'telemetry/{domain}')}")

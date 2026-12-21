@@ -1,7 +1,9 @@
 """Shared look for the dashboard: palette, Plotly styling and CSS."""
 
 import html
+from typing import Any
 
+import plotly.graph_objects as go
 import streamlit as st
 
 # Polestar orange: RAL 2000 (#ED760E) on light surfaces, brand #FF7500 on dark. Neutrals are the brand sheet's
@@ -90,14 +92,14 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 """
 
 
-def is_dark():
+def is_dark() -> bool:
     try:
         return st.context.theme.type == "dark"
     except Exception:
         return False
 
 
-def chip(text, on, color="green"):
+def chip(text: object, on: bool, color: str = "green") -> str:
     """HTML for the status chip: tinted and gently pulsing while `on` (green for charging, gold for
     driving), grey otherwise."""
     if on and color == "gold":  # Swedish gold #F6BE00 (secondary brand colour)
@@ -112,11 +114,11 @@ def chip(text, on, color="green"):
     )
 
 
-def palette():
+def palette() -> dict[str, str]:
     return DARK if is_dark() else LIGHT
 
 
-def style(fig, height=300, title=None, **layout):
+def style(fig: go.Figure, height: int = 300, title: str | None = None, **layout: Any) -> go.Figure:
     """Apply the shared chart look: transparent, thin grid, ink-coloured text, no legend."""
     p = palette()
     fig.update_layout(

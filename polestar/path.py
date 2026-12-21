@@ -8,6 +8,8 @@ otherwise grouped into "Place 1", "Place 2" and so on."""
 
 import datetime as dt
 import math
+import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
 
 import pandas as pd
@@ -24,23 +26,26 @@ MAX_DAYS = 60  # the day scrubber holds one Plotly frame per day, so keep it lig
 SHORT_HISTORY_DAYS = 14
 LABEL_MAX_LEN = 40
 
+Places = dict[str, tuple[float, float]]  # place name -> (lat, lon)
+View = tuple[dict[str, float], float]  # map centre and zoom
 
-def haversine_m(lat1, lon1, lat2, lon2):
+
+def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     p1, p2 = math.radians(lat1), math.radians(lat2)
     h = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
     return 6371000 * 2 * math.asin(math.sqrt(h))
 
 
-def seed_key(lat, lon):
+def seed_key(lat: float, lon: float) -> str:
     return f"{lat:.4f},{lon:.4f}"
 
 
-def load_labels(db):
+def load_labels(db: sqlite3.Connection) -> dict[str, str]:
     """{seed key: label} of every named place."""
     return dict(db.execute("SELECT seed, label FROM place_labels"))
 
 
-def set_label(db, seed, label):
+def set_label(db: sqlite3.Connection, seed: str, label: str) -> None:
     """Name the place, replacing an earlier label.
 
     Keyed by the position that started the group (seed_key), not its displayed place number."""
@@ -56,13 +61,15 @@ def set_label(db, seed, label):
     db.commit()
 
 
-def clear_label(db, seed):
+def clear_label(db: sqlite3.Connection, seed: str) -> None:
     """Drop a label: the place goes back to its automatic name."""
     db.execute("DELETE FROM place_labels WHERE seed = ?", (seed,))
     db.commit()
 
 
-def label_positions(location, cfg, saved=None):
+def label_positions(
+    location: pd.DataFrame, cfg: config.Config, saved: dict[str, str] | None = None
+) -> tuple[pd.DataFrame, Places, dict[str, str]]:
     """Name every parked position. Returns (positions, places, seeds): `positions` has time, lat, lon and place per
     reading, `places` maps a place name to its (lat, lon), `seeds` maps the name of each grouped place to its seed key
     (what a saved label is stored under). A configured location wins; the rest are grouped greedily within CLUSTER_M
@@ -75,20 +82,20 @@ def label_positions(location, cfg, saved=None):
     pos = pos.rename(columns={"coordinate.latitude": "lat", "coordinate.longitude": "lon"})[["time", "lat", "lon"]]
     named = cfg.get("locations", [])
     clusters, labels = [], []  # cluster: [lat_sum, lon_sum, count]
-    for r in pos.itertuples(index=False):
-        near = config.match(cfg, r.lat, r.lon)
+    for lat, lon in zip(pos["lat"], pos["lon"], strict=True):
+        near = config.match(cfg, lat, lon)
         if near is not None:
             labels.append(("named", near["name"]))
             continue
         for i, c in enumerate(clusters):
-            if haversine_m(r.lat, r.lon, c[0] / c[2], c[1] / c[2]) <= CLUSTER_M:
-                c[0] += r.lat
-                c[1] += r.lon
+            if haversine_m(lat, lon, c[0] / c[2], c[1] / c[2]) <= CLUSTER_M:
+                c[0] += lat
+                c[1] += lon
                 c[2] += 1
                 labels.append(("cluster", i))
                 break
         else:
-            clusters.append([r.lat, r.lon, 1, seed_key(r.lat, r.lon)])
+            clusters.append([lat, lon, 1, seed_key(lat, lon)])
             labels.append(("cluster", len(clusters) - 1))
     order = sorted(range(len(clusters)), key=lambda i: -clusters[i][2])
     used = {x["name"] for x in named}
@@ -107,7 +114,7 @@ def label_positions(location, cfg, saved=None):
     return pos, places, seeds
 
 
-def stops(trips, positions):
+def stops(trips: pd.DataFrame, positions: pd.DataFrame) -> pd.DataFrame:
     """Add where each trip started and ended: `frm` is the place of the last position at or before the start
     (or where the previous trip ended), `to` the first position after the end and before the next trip starts.
     None when unknown (the car did not report a position)."""
@@ -115,7 +122,7 @@ def stops(trips, positions):
     frm, to = [], []
     times = positions["time"].tolist()
     places = positions["place"].tolist()
-    for i, t in out.iterrows():
+    for i, (_, t) in enumerate(out.iterrows()):
         before = [p for tm, p in zip(times, places, strict=True) if tm <= t["start"]]
         nxt = out["start"].iloc[i + 1] if i + 1 < len(out) else None
         after = [p for tm, p in zip(times, places, strict=True) if tm > t["end"] and (nxt is None or tm < nxt)]
@@ -124,12 +131,12 @@ def stops(trips, positions):
     return out.assign(frm=frm, to=to)
 
 
-def drawable(trips):
+def drawable(trips: pd.DataFrame) -> pd.DataFrame:
     """Trips whose two ends are known, distinct places: the only ones that can be drawn as a curve."""
     return trips[trips["frm"].notna() & trips["to"].notna() & (trips["frm"] != trips["to"])]
 
 
-def curve(places, a, b, n=14):
+def curve(places: Places, a: str, b: str, n: int = 14) -> tuple[list[float], list[float]]:
     """A gentle arc from place a to place b (the real road is unknown, so this is only a guess)."""
     (la1, lo1), (la2, lo2) = places[a], places[b]
     k = math.cos(math.radians((la1 + la2) / 2))
@@ -146,7 +153,7 @@ def curve(places, a, b, n=14):
     return lats, lons
 
 
-def lines(places, trips):
+def lines(places: Places, trips: pd.DataFrame) -> tuple[list[float | None], list[float | None]]:
     lat, lon = [], []
     for _, t in drawable(trips).iterrows():
         la, lo = curve(places, t["frm"], t["to"])
@@ -155,7 +162,7 @@ def lines(places, trips):
     return lat, lon
 
 
-def stays(trips, window_start, now):
+def stays(trips: pd.DataFrame, window_start: pd.Timestamp, now: pd.Timestamp) -> pd.DataFrame:
     """Rows for the stays timeline: (start, end, row, kind)."""
     first = trips["frm"].dropna()
     here = first.iloc[0] if len(first) else "Unknown"  # where the car stood before its first trip in view
@@ -167,13 +174,21 @@ def stays(trips, window_start, now):
     rows.append((since, now, here, "Stay"))
     df = pd.DataFrame(rows, columns=["start", "end", "row", "kind"])
     df = df[df["end"] > pd.Timestamp(window_start)].copy()
-    df["start"] = df["start"].clip(lower=pd.Timestamp(window_start))
+    df["start"] = df["start"].mask(df["start"] < pd.Timestamp(window_start), pd.Timestamp(window_start))
     return df
 
 
-def fit_view(lat, lon, width=1040, height=520, pad=0.7, lo=6.5, hi=12.5):
+def fit_view(
+    lat: Sequence[float | None],
+    lon: Sequence[float | None],
+    width: float = 1040,
+    height: float = 520,
+    pad: float = 0.7,
+    lo: float = 6.5,
+    hi: float = 12.5,
+) -> View:
     """Map centre and zoom that frame the given points (web-mercator, with some padding)."""
-    pts = [(a, b) for a, b in zip(lat, lon, strict=True) if a is not None]
+    pts = [(a, b) for a, b in zip(lat, lon, strict=True) if a is not None and b is not None]
     la0, la1 = min(a for a, _ in pts), max(a for a, _ in pts)
     lo0, lo1 = min(b for _, b in pts), max(b for _, b in pts)
     cy = (la0 + la1) / 2
@@ -185,7 +200,7 @@ def fit_view(lat, lon, width=1040, height=520, pad=0.7, lo=6.5, hi=12.5):
     return dict(lat=cy, lon=(lo0 + lo1) / 2), max(lo, min(hi, z))
 
 
-def trail_figure(places, trips, days, zoom="Follow"):
+def trail_figure(places: Places, trips: pd.DataFrame, days: list[pd.Timestamp], zoom: str = "Follow") -> go.Figure:
     p = theme.palette()
     dark = theme.is_dark()
     visits = trips["to"].value_counts()
@@ -208,7 +223,7 @@ def trail_figure(places, trips, days, zoom="Follow"):
     fallback = places[names[0]]
     centre = (sum(v[0] for v in places.values()) / len(places), sum(v[1] for v in places.values()) / len(places))
 
-    def day_traces(i):
+    def day_traces(i: int) -> tuple[list[go.Scattermap], str, View]:
         d = days[i]
         day = trips["start"].dt.normalize()
         old = trips[day < d - pd.DateOffset(days=6)]
@@ -387,13 +402,15 @@ def trail_figure(places, trips, days, zoom="Follow"):
     return theme.style(fig, 660).update_layout(showlegend=True, margin=dict(l=0, r=0, t=0, b=180))
 
 
-def window_start(now, days, first_seen=None):
+def window_start(now: pd.Timestamp, days: int, first_seen: pd.Timestamp | None = None) -> pd.Timestamp:
     """Start of the last `days` calendar days, never before the first data (no stay is counted before tracking began)."""
     start = (pd.Timestamp(now) - pd.DateOffset(days=days)).normalize()
     return start if first_seen is None else max(start, pd.Timestamp(first_seen).tz_convert(start.tz))
 
 
-def timeline_figure(trips, now, days=7, first_seen=None):
+def timeline_figure(
+    trips: pd.DataFrame, now: pd.Timestamp, days: int = 7, first_seen: pd.Timestamp | None = None
+) -> go.Figure:
     p = theme.palette()
     start = window_start(now, days, first_seen)
     df = stays(trips[trips["end"] >= start], start, pd.Timestamp(now))
@@ -414,7 +431,9 @@ def timeline_figure(trips, now, days=7, first_seen=None):
     return theme.style(fig, 300, f"Where the car was, last {days} days").update_layout(showlegend=False)
 
 
-def places_table(trips, now, days, first_seen=None):
+def places_table(
+    trips: pd.DataFrame, now: pd.Timestamp, days: int, first_seen: pd.Timestamp | None = None
+) -> pd.DataFrame:
     start = window_start(now, days, first_seen)
     df = stays(trips[trips["end"] >= start], start, pd.Timestamp(now))
     df = df[df["kind"] == "Stay"].assign(hours=lambda d: (d["end"] - d["start"]).dt.total_seconds() / 3600)
@@ -432,13 +451,13 @@ def places_table(trips, now, days, first_seen=None):
     )
 
 
-def day_range(first, today, n):
+def day_range(first: pd.Timestamp, today: pd.Timestamp, n: int) -> list[pd.Timestamp]:
     """Local midnights of the last `n` calendar days up to `today`, not before `first`. Calendar offsets, not 24 h
     timedeltas: across a daylight-saving change a Timedelta lands at 23:00 the day before and drops today."""
     return list(pd.date_range(max(today - pd.DateOffset(days=n - 1), first), today, freq="D"))
 
 
-def edit_labels(seeds, saved, arrivals, db_path):
+def edit_labels(seeds: dict[str, str], saved: dict[str, str], arrivals: pd.Series, db_path: str) -> None:
     """Name a grouped place, behind OIDC admin access."""
     if not seeds:
         st.caption("Every place already has a name from config.toml.")
@@ -475,7 +494,15 @@ def edit_labels(seeds, saved, arrivals, db_path):
             st.rerun()
 
 
-def render(trip_table, location, cfg, period_days, tz, saved=None, db_path=None):
+def render(
+    trip_table: pd.DataFrame,
+    location: pd.DataFrame,
+    cfg: config.Config,
+    period_days: int | None,
+    tz: dt.tzinfo | str,
+    saved: dict[str, str] | None,
+    db_path: str,
+) -> None:
     """The Path tab. `trip_table` is derive.trips() (times in the display zone), `location` the position snapshots,
     `saved` the place labels ({seed key: label}) and `db_path` where a new label is written."""
     saved = saved or {}

@@ -1,5 +1,9 @@
+import sqlite3
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from email.utils import format_datetime
+from pathlib import Path
+from typing import Any, Never
 
 import httpx
 import pytest
@@ -12,11 +16,11 @@ VIN = "TESTVIN0123456789"
 
 
 @pytest.fixture
-def db(tmp_path):
+def db(tmp_path: Path) -> sqlite3.Connection:
     return connect(str(tmp_path / "t.db"))
 
 
-def count(db, domain=None):
+def count(db: sqlite3.Connection, domain: str | None = None) -> int:
     q, a = (
         ("SELECT COUNT(*) FROM snapshots WHERE domain = ?", (domain,))
         if domain
@@ -28,15 +32,15 @@ def count(db, domain=None):
 class FakeClient:
     """Scripted telemetry: `behaviour[domain]` is a payload dict or an exception to raise."""
 
-    def __init__(self, behaviour, vins=(VIN,)):
+    def __init__(self, behaviour: Mapping[str, dict[str, Any] | Exception], vins: Sequence[str] = (VIN,)) -> None:
         self.behaviour, self.vins, self.polled = behaviour, list(vins), []
         self.vehicles_calls = 0
 
-    def vehicles(self):
+    def vehicles(self) -> dict[str, Any]:
         self.vehicles_calls += 1
         return {"data": self.vins}
 
-    def telemetry(self, vin, domain):
+    def telemetry(self, vin: str, domain: str) -> dict[str, Any]:
         self.polled.append((vin, domain))
         b = self.behaviour.get(domain, {"timestamp": {"seconds": 1000}, "metaEventId": f"{vin}-{domain}-1"})
         if isinstance(b, Exception):
@@ -44,7 +48,7 @@ class FakeClient:
         return {"data": b}
 
 
-def status_error(code, headers=None):
+def status_error(code: int, headers: dict[str, str] | None = None) -> httpx.HTTPStatusError:
     return httpx.HTTPStatusError(
         "x",
         request=httpx.Request("GET", "http://t"),
@@ -52,14 +56,16 @@ def status_error(code, headers=None):
     )
 
 
-def test_store_dedupes_on_meta_event_id(db):
+def test_store_dedupes_on_meta_event_id(db: sqlite3.Connection) -> None:
     p = {"timestamp": {"seconds": 1000}, "metaEventId": "e1", "batteryChargeLevelPercentage": 50}
     assert store(db, VIN, "battery", p) is True
     assert store(db, VIN, "battery", dict(p)) is False
     assert count(db) == 1
 
 
-def test_store_without_event_id_dedupes_on_content_not_on_time(db, monkeypatch):
+def test_store_without_event_id_dedupes_on_content_not_on_time(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = {"batteryChargeLevelPercentage": 50}  # no id, no timestamp
     monkeypatch.setattr(collect.time, "time", lambda: 1.0)
     assert store(db, VIN, "battery", p) is True
@@ -68,36 +74,38 @@ def test_store_without_event_id_dedupes_on_content_not_on_time(db, monkeypatch):
     assert store(db, VIN, "battery", {"batteryChargeLevelPercentage": 51}) is True
 
 
-def test_collect_once_stores_every_domain_and_commits(db, tmp_path):
+def test_collect_once_stores_every_domain_and_commits(db: sqlite3.Connection, tmp_path: Path) -> None:
     new = collect.collect_once(FakeClient({}), db)
     assert new == {d: 1 for d in DOMAINS}
     assert count(connect(str(tmp_path / "t.db"))) == len(DOMAINS)  # visible from another connection: committed
     assert collect.collect_once(FakeClient({}), db) == {d: 0 for d in DOMAINS}  # same events: nothing new
 
 
-def test_404_is_skipped_silently_and_other_errors_are_logged(db, capsys):
+def test_404_is_skipped_silently_and_other_errors_are_logged(
+    db: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
     new = collect.collect_once(FakeClient({"chargeLocations": status_error(404), "health": status_error(500)}), db)
     assert "chargeLocations" not in new and "health" not in new
     out = capsys.readouterr().out
     assert "health: HTTP 500" in out and "chargeLocations" not in out
 
 
-def test_timeout_on_one_domain_does_not_lose_the_others(db):
+def test_timeout_on_one_domain_does_not_lose_the_others(db: sqlite3.Connection) -> None:
     new = collect.collect_once(FakeClient({"location": httpx.ReadTimeout("slow")}), db)
     assert "location" not in new and new["battery"] == 1
 
 
-def test_rows_fetched_before_an_unexpected_error_are_still_committed(db, tmp_path):
+def test_rows_fetched_before_an_unexpected_error_are_still_committed(db: sqlite3.Connection, tmp_path: Path) -> None:
     with pytest.raises(KeyError):
         collect.collect_once(FakeClient({"exterior": {"metaEventId": "x"}, "health": KeyError("boom")}), db)
     assert count(connect(str(tmp_path / "t.db")), "battery") == 1
 
 
-def put(db, domain, ts, **p):
+def put(db: sqlite3.Connection, domain: str, ts: float, **p: Any) -> None:
     store(db, VIN, domain, {"timestamp": {"seconds": ts}, "metaEventId": f"{domain}{ts}", **p})
 
 
-def test_is_active_when_driving_or_dc_charging(db):
+def test_is_active_when_driving_or_dc_charging(db: sqlite3.Connection) -> None:
     assert not collect.is_active(db)
     put(db, "battery", 1, chargingStatusV2="CHARGING_STATUS_V2_CHARGING", chargingType="CHARGING_TYPE_AC")
     assert not collect.is_active(db)
@@ -115,7 +123,9 @@ def test_is_active_when_driving_or_dc_charging(db):
     assert collect.is_active(db)
 
 
-def test_a_poll_that_fetches_data_records_the_time_even_when_nothing_is_new(db, monkeypatch):
+def test_a_poll_that_fetches_data_records_the_time_even_when_nothing_is_new(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from polestar import freshness
 
     assert freshness.age_seconds(db) is None  # before the first poll
@@ -126,7 +136,7 @@ def test_a_poll_that_fetches_data_records_the_time_even_when_nothing_is_new(db, 
     assert db.execute("SELECT COUNT(*) FROM poll_status").fetchone()[0] == 1
 
 
-def test_a_poll_where_everything_fails_does_not_count_as_fresh(db):
+def test_a_poll_where_everything_fails_does_not_count_as_fresh(db: sqlite3.Connection) -> None:
     from polestar import freshness
 
     collect.collect_once(FakeClient({d: status_error(500) for d in DOMAINS}), db)
@@ -135,7 +145,9 @@ def test_a_poll_where_everything_fails_does_not_count_as_fresh(db):
     assert freshness.age_seconds(db) is None
 
 
-def test_collect_once_filters_vin_when_configured(db, tmp_path, monkeypatch):
+def test_collect_once_filters_vin_when_configured(
+    db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "none.toml"))
     vin2 = "TESTVIN9876543210"
 
@@ -154,7 +166,7 @@ def test_collect_once_filters_vin_when_configured(db, tmp_path, monkeypatch):
     assert {r[0] for r in db.execute("SELECT DISTINCT vin FROM snapshots")} == {VIN, vin2}
 
 
-def test_is_active_isolates_vins(db, tmp_path, monkeypatch):
+def test_is_active_isolates_vins(db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "none.toml"))
     monkeypatch.delenv("POLESTAR_VIN", raising=False)
     vin2 = "TESTVIN9876543210"
@@ -174,7 +186,7 @@ def test_is_active_isolates_vins(db, tmp_path, monkeypatch):
     assert collect.is_active(db)
 
 
-def test_format_error_oauth2_json():
+def test_format_error_oauth2_json() -> None:
     req = httpx.Request("POST", "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token")
     res = httpx.Response(
         401, json={"error": "invalid_client", "error_description": "Invalid client credentials"}, request=req
@@ -185,7 +197,7 @@ def test_format_error_oauth2_json():
     )
 
 
-def test_format_error_m2m_json():
+def test_format_error_m2m_json() -> None:
     req = httpx.Request("GET", "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/v1/vehicles")
     res = httpx.Response(
         403, json={"error": {"code": "AUTHZ_NO_BINDING", "message": "No VIN authorization binding"}}, request=req
@@ -196,7 +208,7 @@ def test_format_error_m2m_json():
     )
 
 
-def test_format_error_redacts_vin_and_omits_non_json_body():
+def test_format_error_redacts_vin_and_omits_non_json_body() -> None:
     req = httpx.Request(
         "GET", f"https://pc-api.polestar.com/eu-north-1/data-portal/m2m/v1/vehicles/{VIN}/telemetry/battery"
     )
@@ -208,13 +220,15 @@ def test_format_error_redacts_vin_and_omits_non_json_body():
     assert "<html>" not in formatted
 
 
-def test_format_error_non_status_httpx_and_value_error():
+def test_format_error_non_status_httpx_and_value_error() -> None:
     timeout = httpx.ReadTimeout("timed out", request=httpx.Request("POST", "https://api.example/m2m/token"))
     assert collect._format_error(timeout) == "ReadTimeout POST /m2m/token"
     assert collect._format_error(ValueError("bad bool")) == "ValueError: bad bool"
 
 
-def test_collect_once_logs_domain_error_detail_and_redacts_vin(db, capsys):
+def test_collect_once_logs_domain_error_detail_and_redacts_vin(
+    db: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
     req = httpx.Request(
         "GET", f"https://pc-api.polestar.com/eu-north-1/data-portal/m2m/v1/vehicles/{VIN}/telemetry/health"
     )
@@ -228,7 +242,9 @@ def test_collect_once_logs_domain_error_detail_and_redacts_vin(db, capsys):
     assert VIN not in out
 
 
-def test_main_logs_detailed_http_status_error(db, tmp_path, monkeypatch, capsys):
+def test_main_logs_detailed_http_status_error(
+    db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     import sys
 
     req = httpx.Request("POST", "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token")
@@ -238,7 +254,7 @@ def test_main_logs_detailed_http_status_error(db, tmp_path, monkeypatch, capsys)
     exc = httpx.HTTPStatusError("401", request=req, response=res)
 
     class FailingClient:
-        def vehicles(self):
+        def vehicles(self) -> Never:
             raise exc
 
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "none.toml"))
@@ -250,7 +266,9 @@ def test_main_logs_detailed_http_status_error(db, tmp_path, monkeypatch, capsys)
     assert "error: HTTP 401 POST /eu-north-1/data-portal/m2m/token (invalid_client: Invalid client credentials)" in out
 
 
-def test_429_stops_poll_cycle_immediately_and_commits_earlier_domains(db, tmp_path, capsys):
+def test_429_stops_poll_cycle_immediately_and_commits_earlier_domains(
+    db: sqlite3.Connection, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     client = FakeClient({"odometer": status_error(429, {"Retry-After": "120"})})
     with pytest.raises(httpx.HTTPStatusError) as exc:
         collect.collect_once(client, db)
@@ -260,7 +278,7 @@ def test_429_stops_poll_cycle_immediately_and_commits_earlier_domains(db, tmp_pa
     assert "odometer: HTTP 429" in capsys.readouterr().out
 
 
-def test_429_on_first_domain_does_not_mark_fresh(db):
+def test_429_on_first_domain_does_not_mark_fresh(db: sqlite3.Connection) -> None:
     from polestar import freshness
 
     client = FakeClient({"battery": status_error(429)})
@@ -270,7 +288,7 @@ def test_429_on_first_domain_does_not_mark_fresh(db):
     assert freshness.age_seconds(db) is None
 
 
-def test_backoff_seconds():
+def test_backoff_seconds() -> None:
     assert collect.backoff_seconds(300, 1) == 600
     assert collect.backoff_seconds(300, 2) == 1200
     assert collect.backoff_seconds(300, 3) == 2400
@@ -282,7 +300,9 @@ def test_backoff_seconds():
     assert collect.backoff_seconds(300, 3, retry_after=10) == 2400
 
 
-def test_run_respects_retry_after_and_backs_off_across_cycles(db, tmp_path, monkeypatch):
+def test_run_respects_retry_after_and_backs_off_across_cycles(
+    db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from polestar import client as client_mod
 
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
@@ -305,16 +325,16 @@ def test_run_respects_retry_after_and_backs_off_across_cycles(db, tmp_path, monk
     )
 
     class SteppingClient:
-        def vehicles(self):
+        def vehicles(self) -> dict[str, Any]:
             self._cur = next(steps)
             return self._cur.vehicles()
 
-        def telemetry(self, vin, domain):
+        def telemetry(self, vin: str, domain: str) -> dict[str, Any]:
             return self._cur.telemetry(vin, domain)
 
     sleeps = []
 
-    def fake_sleep(seconds):
+    def fake_sleep(seconds: float) -> None:
         sleeps.append(seconds)
         if len(sleeps) >= 5:
             raise StopIteration
@@ -327,7 +347,9 @@ def test_run_respects_retry_after_and_backs_off_across_cycles(db, tmp_path, monk
     assert sleeps[4] == pytest.approx(950, abs=1.0)
 
 
-def test_run_checks_scheduled_reports_and_survives_errors(db, tmp_path, monkeypatch):
+def test_run_checks_scheduled_reports_and_survives_errors(
+    db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from polestar import report
 
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
@@ -338,7 +360,7 @@ def test_run_checks_scheduled_reports_and_survives_errors(db, tmp_path, monkeypa
 
     calls = []
 
-    def fake_sched(d, cfg, notify=None):
+    def fake_sched(d: sqlite3.Connection, cfg: dict[str, Any], notify: object = None) -> dict[str, Any]:
         calls.append(cfg["report"]["enabled"])
         if len(calls) == 1:
             raise RuntimeError("transient scheduler failure")
@@ -347,7 +369,7 @@ def test_run_checks_scheduled_reports_and_survives_errors(db, tmp_path, monkeypa
     monkeypatch.setattr(report, "maybe_run_scheduled", fake_sched)
     sleeps = []
 
-    def fake_sleep(seconds):
+    def fake_sleep(seconds: float) -> None:
         sleeps.append(seconds)
         if len(sleeps) >= 2:
             raise StopIteration
@@ -358,7 +380,7 @@ def test_run_checks_scheduled_reports_and_survives_errors(db, tmp_path, monkeypa
     assert calls == [True, True]
 
 
-def test_db_path_precedence(tmp_path, monkeypatch):
+def test_db_path_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_path = tmp_path / "c.toml"
     cfg_path.write_text('db_path = "from-toml.db"\n')
     monkeypatch.setattr(collect, "DB_PATH", None)
@@ -373,7 +395,9 @@ def test_db_path_precedence(tmp_path, monkeypatch):
     assert collect.db_path() == "from-env.db"
 
 
-def test_run_backup_uses_toml_config_and_respects_keep_zero(db, tmp_path, monkeypatch):
+def test_run_backup_uses_toml_config_and_respects_keep_zero(
+    db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     db_file = tmp_path / "live.db"
     connect(str(db_file)).close()
     backup_dir = tmp_path / "bkp"
@@ -408,7 +432,9 @@ interval_hours = 24
     assert not bkp_env.exists()
 
 
-def test_run_stops_immediately_when_stop_event_set(db, monkeypatch, tmp_path):
+def test_run_stops_immediately_when_stop_event_set(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     import threading
 
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))

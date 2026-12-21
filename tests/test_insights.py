@@ -4,9 +4,10 @@ from polestar import insights
 from tests.test_derive import ts
 
 
-def test_real_range():
+def test_real_range() -> None:
     trips = pd.DataFrame({"km": [30.0, 10.0, 5.0], "soc_start": [80, 70, 60], "soc_end": [75, 68, 60]})
     r = insights.real_range(trips)  # third trip drops 0 %: ignored
+    assert r is not None
     assert r["trips"] == 2
     assert abs(r["km_per_pct"] - 40 / 7) < 1e-9 and abs(r["range_100_km"] - 4000 / 7) < 1e-9
     assert insights.real_range(pd.DataFrame()) is None
@@ -14,16 +15,16 @@ def test_real_range():
     with_invalid = trips.assign(kwh=[4.0, 1.6, float("nan")])
     with_invalid.loc[0, "kwh"] = float("nan")
     r2 = insights.real_range(with_invalid)
-    assert r2["trips"] == 1 and abs(r2["km_per_pct"] - 5.0) < 1e-9
+    assert r2 is not None and r2["trips"] == 1 and abs(r2["km_per_pct"] - 5.0) < 1e-9
 
 
-def test_capacity_trend_filters_small_sessions():
+def test_capacity_trend_filters_small_sessions() -> None:
     s = pd.DataFrame({"start": ts(0, 100), "soc_start": [50, 50], "soc_end": [60, 52], "kwh_from_power": [8.0, 1.5]})
     c = insights.capacity_trend(s)
     assert len(c) == 1 and c.loc[0, "capacity_kwh"] == 80.0
 
 
-def test_monthly_cost_per_100km_and_co2():
+def test_monthly_cost_per_100km_and_co2() -> None:
     s = pd.DataFrame({"start": ts(0, 60), "kwh_from_power": [10.0, 10.0], "cost": [2.0, 3.0]})
     t = pd.DataFrame({"start": ts(30), "km": [100.0]})
     m = insights.monthly(s, t, g_per_kwh=50)
@@ -32,14 +33,14 @@ def test_monthly_cost_per_100km_and_co2():
     assert m.loc[0, "co2_kg"] == 1.0 and m.loc[0, "co2_g_per_km"] == 10.0
 
 
-def test_monthly_unpriced_and_no_km():
+def test_monthly_unpriced_and_no_km() -> None:
     s = pd.DataFrame({"start": ts(0), "kwh_from_power": [10.0], "cost": [float("nan")]})
     m = insights.monthly(s, pd.DataFrame())
     assert pd.isna(m.loc[0, "cost"]) and pd.isna(m.loc[0, "cost_per_100km"])
     assert insights.monthly(pd.DataFrame(), pd.DataFrame()).empty
 
 
-def test_state_segments_merge_and_charging():
+def test_state_segments_merge_and_charging() -> None:
     a = pd.DataFrame(
         {
             "time": ts(0, 10, 20, 40),
@@ -58,7 +59,7 @@ def test_state_segments_merge_and_charging():
     assert (parked["end"].iloc[0] - parked["start"].iloc[0]) == pd.Timedelta("20min")
 
 
-def test_availability_states_classification():
+def test_availability_states_classification() -> None:
     a = pd.DataFrame(
         {
             "time": ts(0, 10, 20, 30, 40, 50),
@@ -93,7 +94,7 @@ def test_availability_states_classification():
     assert insights.availability_states(None).empty
 
 
-def test_state_segments_closes_driving_on_available_or_offline_rows():
+def test_state_segments_closes_driving_on_available_or_offline_rows() -> None:
     a = pd.DataFrame(
         {
             "time": ts(0, 30, 60, 120, 180),
@@ -121,7 +122,7 @@ def test_state_segments_closes_driving_on_available_or_offline_rows():
     assert list(parked["end"] - parked["start"]) == [pd.Timedelta("30min"), pd.Timedelta("60min")]
 
 
-def test_state_segments_drops_long_driving_spans_and_clamps_at_charging():
+def test_state_segments_drops_long_driving_spans_and_clamps_at_charging() -> None:
     long_m = (insights.MAX_DRIVING_HOURS + 2) * 60
     a = pd.DataFrame(
         {
@@ -141,7 +142,7 @@ def test_state_segments_drops_long_driving_spans_and_clamps_at_charging():
     assert insights.state_segments(stale, pd.DataFrame(columns=["start", "end"]), ts(long_m)[0]).empty
 
 
-def test_activity_grid_splits_hours_and_midnight_and_skips_parked():
+def test_activity_grid_splits_hours_and_midnight_and_skips_parked() -> None:
     t = lambda s: pd.Timestamp(s, tz="UTC")
     seg = pd.DataFrame(
         {
@@ -159,7 +160,7 @@ def test_activity_grid_splits_hours_and_midnight_and_skips_parked():
     }
 
 
-def test_activity_grid_keeps_the_state_with_more_minutes_and_handles_empty():
+def test_activity_grid_keeps_the_state_with_more_minutes_and_handles_empty() -> None:
     t = lambda s: pd.Timestamp(s, tz="UTC")
     seg = pd.DataFrame(
         {
@@ -172,7 +173,7 @@ def test_activity_grid_keeps_the_state_with_more_minutes_and_handles_empty():
     assert insights.activity_grid(seg.iloc[0:0], "UTC").empty
 
 
-def test_activity_grid_dst_transitions():
+def test_activity_grid_dst_transitions() -> None:
     t = lambda s: pd.Timestamp(s, tz="UTC")
     seg = pd.DataFrame(
         {
@@ -191,7 +192,7 @@ def test_activity_grid_dst_transitions():
     }
 
 
-def test_activity_grid_carries_the_full_span_of_each_drive():
+def test_activity_grid_carries_the_full_span_of_each_drive() -> None:
     t = lambda s: pd.Timestamp(s, tz="UTC")
     seg = pd.DataFrame(
         {

@@ -5,9 +5,13 @@ energy comes from SoC deltas x battery capacity (BATTERY_KWH) or from
 integrating reported charging power.
 """
 
+import datetime as dt
 import json
+import os
+import sqlite3
 from bisect import bisect_left
 from contextlib import closing
+from typing import Any, Literal
 
 import pandas as pd
 
@@ -17,7 +21,7 @@ from .insights import availability_states
 BATTERY_KWH = config.DEFAULT_BATTERY_KWH  # usable capacity default (kWh); tests may monkeypatch this
 
 
-def default_battery_kwh(cfg=None):
+def default_battery_kwh(cfg: config.Config | None = None) -> float:
     if BATTERY_KWH != config.DEFAULT_BATTERY_KWH:
         return float(BATTERY_KWH)
     return float((cfg if cfg is not None else config.load())["battery_kwh"])
@@ -36,7 +40,7 @@ CHARGING_STATES = {
 }
 
 
-def load(db, domain, vin=None):
+def load(db: sqlite3.Connection, domain: str, vin: str | None = None) -> pd.DataFrame:
     """Snapshots of one domain as a DataFrame (payload keys flattened), sorted by time."""
     v = config.resolve_vin(db, vin)
     if v is None:
@@ -51,7 +55,13 @@ def load(db, domain, vin=None):
     return df
 
 
-def _asof(df, times, cols, direction="backward", tolerance="1h"):
+def _asof(
+    df: pd.DataFrame,
+    times: pd.Series,
+    cols: list[str],
+    direction: Literal["backward", "forward", "nearest"] = "backward",
+    tolerance: dt.timedelta | None = dt.timedelta(hours=1),
+) -> pd.DataFrame:
     """Nearest value of `cols` at/before (or at/after) each time, within `tolerance` (None = any)."""
     if df.empty:
         return pd.DataFrame({c: [float("nan")] * len(times) for c in cols})
@@ -68,12 +78,12 @@ def _asof(df, times, cols, direction="backward", tolerance="1h"):
         right,
         on="time",
         direction=direction,
-        tolerance=pd.Timedelta(tolerance) if tolerance else None,
+        tolerance=tolerance,
     )
     return out[cols]
 
 
-def _driving_windows(availability):
+def _driving_windows(availability: pd.DataFrame) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
     """(start, end) of each completed drive from availability events; each window is its own trip.
     Any non-Driving state (Parked or Unknown/inconclusive) closes an open window so sparse data
     cannot bridge across days. A drive still in progress has no end yet and is left out."""
@@ -88,7 +98,7 @@ def _driving_windows(availability):
     return wins
 
 
-def _trips_from_windows(odometer, availability):
+def _trips_from_windows(odometer: pd.DataFrame, availability: pd.DataFrame) -> pd.DataFrame:
     """Trips from driving windows: the car reports the odometer only when a drive starts and ends, so the
     distance is the odometer change across the window. Start value: the last reading before it. End value:
     the latest reading up to 10 minutes after it (the end reading can arrive just before the mode change),
@@ -110,7 +120,7 @@ def _trips_from_windows(odometer, availability):
     return pd.DataFrame(rows, columns=["start", "end", "km"])
 
 
-def _trips_from_odometer(odometer):
+def _trips_from_odometer(odometer: pd.DataFrame) -> pd.DataFrame:
     """Fallback without usage-mode data: a run of increasing odometer readings with no big gaps."""
     o = odometer.dropna(subset=["odometerMeters"]).sort_values("time").reset_index(drop=True)
     o["km_total"] = o["odometerMeters"] / 1000
@@ -127,7 +137,7 @@ def _trips_from_odometer(odometer):
     return pd.DataFrame(rows, columns=["start", "end", "km"])
 
 
-def _has_charging_between(charge_times, starts, ends):
+def _has_charging_between(charge_times: list[pd.Timestamp], starts: pd.Series, ends: pd.Series) -> list[bool]:
     """True for each (start, end) pair that encloses any timestamp in sorted `charge_times`."""
     out = []
     for s, e in zip(starts, ends, strict=True):
@@ -139,14 +149,20 @@ def _has_charging_between(charge_times, starts, ends):
     return out
 
 
-def avg_consumption(trips):
+def avg_consumption(trips: pd.DataFrame) -> float:
     """kWh per 100 km over the trips that have an energy estimate (NaN when none do)."""
     valid = trips.dropna(subset=["kwh"]) if len(trips) else trips
     km = valid["km"].sum() if len(valid) else 0.0
     return valid["kwh"].sum() / km * 100 if km > 0 else float("nan")
 
 
-def trips(odometer, battery, location=None, availability=None, battery_kwh=None):
+def trips(
+    odometer: pd.DataFrame,
+    battery: pd.DataFrame,
+    location: pd.DataFrame | None = None,
+    availability: pd.DataFrame | None = None,
+    battery_kwh: float | None = None,
+) -> pd.DataFrame:
     """One row per trip. With `availability` (usage-mode events) trips are the driving windows; otherwise
     runs of increasing odometer readings. `battery_kwh` overrides the module default for the energy estimate."""
     cols = ["start", "end", "km", "minutes", "avg_kmh", "soc_start", "soc_end", "kwh", "kwh_per_100km"]
@@ -178,7 +194,7 @@ def trips(odometer, battery, location=None, availability=None, battery_kwh=None)
         t["soc_start"] = start_m[col].to_numpy()
         # Post-drive SoC stops at 10 min, the next drive, or charging start; pick the closer idle reading.
         before = _asof(b[valid & ~b["charging"]], t["end"], [col, "at"])
-        after = _asof(b[valid | b["charging"]], t["end"], [col, "at", "charging"], "forward", "10min")
+        after = _asof(b[valid | b["charging"]], t["end"], [col, "at", "charging"], "forward", dt.timedelta(minutes=10))
         end, next_start = pd.to_datetime(t["end"], utc=True), pd.to_datetime(t["start"], utc=True).shift(-1)
         before_at, after_at = pd.to_datetime(before["at"], utc=True), pd.to_datetime(after["at"], utc=True)
         closer_after = before[col].isna() | ((after_at - end) <= (end - before_at))
@@ -203,7 +219,7 @@ def trips(odometer, battery, location=None, availability=None, battery_kwh=None)
     return t[cols]
 
 
-def charge_sessions(battery, battery_kwh=None):
+def charge_sessions(battery: pd.DataFrame, battery_kwh: float | None = None) -> pd.DataFrame:
     """One row per charging session (consecutive charging readings). `battery_kwh` overrides the default."""
     cols = [
         "start",
@@ -259,7 +275,7 @@ def charge_sessions(battery, battery_kwh=None):
     return pd.DataFrame(rows, columns=cols)
 
 
-def derive_all(path):
+def derive_all(path: str | os.PathLike[str] | None) -> tuple[pd.DataFrame, pd.DataFrame]:
     from .collect import connect
 
     with closing(connect(path)) as db:
@@ -267,7 +283,7 @@ def derive_all(path):
     return trips(o, b, availability=a), charge_sessions(b)
 
 
-def idle_drain(battery, trip_table, tz=None):
+def idle_drain(battery: pd.DataFrame, trip_table: pd.DataFrame, tz: dt.tzinfo | str | None = None) -> pd.DataFrame:
     """Daily SoC lost while parked: drops between consecutive non-charging readings
     that do not overlap a trip. Returns columns date, soc_lost_pct."""
     if battery.empty or "batteryChargeLevelPercentage" not in battery:
@@ -283,10 +299,10 @@ def idle_drain(battery, trip_table, tz=None):
         ok &= ~((prev["time"] < tr["end"]) & (b["time"] > tr["start"]))
     times = b.loc[ok, "time"].dt.tz_convert(tz) if tz is not None else b.loc[ok, "time"]
     out = pd.DataFrame({"date": times.dt.date, "soc_lost_pct": drop[ok]})
-    return out.groupby("date", as_index=False)["soc_lost_pct"].sum()
+    return out.groupby("date", as_index=False)[["soc_lost_pct"]].sum()
 
 
-def _tou_cost(readings, loc, tz):
+def _tou_cost(readings: pd.DataFrame, loc: dict[str, Any], tz: dt.tzinfo | str) -> tuple[float, float]:
     """Cost of one session under time-of-use tariffs: each reading interval's energy (trapezoid of the
     reported power) is split into one-minute steps and priced at the tariff in force at that local time."""
     r = readings.sort_values("time")
@@ -306,7 +322,14 @@ def _tou_cost(readings, loc, tz):
     return cost, cheapest
 
 
-def price_sessions(sessions, location, cfg, battery=None, manual=None, locations=None):
+def price_sessions(
+    sessions: pd.DataFrame,
+    location: pd.DataFrame,
+    cfg: config.Config,
+    battery: pd.DataFrame | None = None,
+    manual: dict[int, float] | None = None,
+    locations: dict[int, str] | None = None,
+) -> pd.DataFrame:
     """Add location, price_per_kwh, fee and cost (EUR) to charge sessions. cost = energy + the location's
     optional `session_fee` (fixed amount per session); price_per_kwh is the energy price only.
 
@@ -373,7 +396,7 @@ def price_sessions(sessions, location, cfg, battery=None, manual=None, locations
     return out
 
 
-def _epoch(df, col):
+def _epoch(df: pd.DataFrame, col: str) -> pd.Series:
     """`<col>.seconds` (epoch, flattened by json_normalize) as UTC datetimes; NaT if absent."""
     name = f"{col}.seconds"
     if name not in df:
@@ -381,7 +404,7 @@ def _epoch(df, col):
     return pd.to_datetime(pd.to_numeric(df[name], errors="coerce"), unit="s", utc=True).astype("datetime64[ns, UTC]")
 
 
-def air_quality(pre):
+def air_quality(pre: pd.DataFrame) -> pd.DataFrame:
     """Cabin air readings from `preCleaning` snapshots: time (UTC), aqi, pm25, last_cycle, cycle_valid.
 
     The API does not document the index scale or the PM2.5 unit."""
@@ -402,7 +425,7 @@ def air_quality(pre):
     return out.sort_values("time").reset_index(drop=True)[cols]
 
 
-def air_daily(air, tz=None):
+def air_daily(air: pd.DataFrame, tz: dt.tzinfo | str | None = None) -> pd.DataFrame:
     """Per local day: mean/max index, min/mean/max PM2.5, and number of readings."""
     cols = ["date", "aqi_avg", "aqi_max", "pm25_min", "pm25_avg", "pm25_max", "readings"]
     if air.empty:
@@ -420,11 +443,11 @@ def air_daily(air, tz=None):
     return out[cols]
 
 
-def cleaning_cycles(air):
+def cleaning_cycles(air: pd.DataFrame) -> pd.DataFrame:
     """Completed pre-cleaning cycles (distinct `lastCycleCompleted` values), newest first."""
     if air.empty or air["last_cycle"].isna().all():
         return pd.DataFrame(columns=["completed", "valid"])
-    c = air.dropna(subset=["last_cycle"]).groupby("last_cycle", as_index=False)["cycle_valid"].last()
+    c = air.dropna(subset=["last_cycle"]).groupby("last_cycle", as_index=False)[["cycle_valid"]].last()
     return (
         c.rename(columns={"last_cycle": "completed", "cycle_valid": "valid"})
         .sort_values("completed", ascending=False)

@@ -10,7 +10,7 @@ NOAUTH_URL = "http://app-noauth:8501"
 MOCK_URL = "http://mock:8080"
 
 
-def set_oidc_user(email):
+def set_oidc_user(email: str) -> None:
     req = urllib.request.Request(
         f"{MOCK_URL}/_mock/oidc-user",
         data=json.dumps({"email": email}).encode(),

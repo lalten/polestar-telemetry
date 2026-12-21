@@ -4,19 +4,20 @@ Sessions are derived on read, so a correction is keyed by the session's start ti
 
 import datetime as dt
 import math
+import sqlite3
 
 
-def key(start):
+def key(start: dt.datetime) -> int:
     """Stable id of a session: its start time as whole epoch seconds."""
     return int(start.timestamp())
 
 
-def load(db):
+def load(db: sqlite3.Connection) -> dict[int, float]:
     """{start_ts: cost in EUR} of every corrected session."""
     return {int(ts): float(cost) for ts, cost in db.execute("SELECT start_ts, cost FROM session_costs")}
 
 
-def set_cost(db, start_ts, cost):
+def set_cost(db: sqlite3.Connection, start_ts: int, cost: float) -> None:
     """Store the total paid for the session (energy and any fee), replacing an earlier correction."""
     cost = float(cost)
     if not math.isfinite(cost) or cost < 0:
@@ -28,7 +29,7 @@ def set_cost(db, start_ts, cost):
     db.commit()
 
 
-def clear(db, start_ts):
+def clear(db: sqlite3.Connection, start_ts: int) -> None:
     """Drop a correction: the session goes back to its tariff estimate."""
     db.execute("DELETE FROM session_costs WHERE start_ts = ?", (int(start_ts),))
     db.commit()
@@ -37,12 +38,12 @@ def clear(db, start_ts):
 MAX_LOCATION = 40
 
 
-def load_locations(db):
+def load_locations(db: sqlite3.Connection) -> dict[int, str]:
     """{start_ts: location name} of every session whose location was set by hand."""
     return {int(ts): name for ts, name in db.execute("SELECT start_ts, location FROM session_locations")}
 
 
-def set_location(db, start_ts, name):
+def set_location(db: sqlite3.Connection, start_ts: int, name: str) -> None:
     """Say where the session really was: a config.toml location name (then priced with its tariff and fee) or any
     other label (priced at the default price). Replaces an earlier one."""
     name = " ".join(str(name).split())
@@ -57,7 +58,7 @@ def set_location(db, start_ts, name):
     db.commit()
 
 
-def clear_location(db, start_ts):
+def clear_location(db: sqlite3.Connection, start_ts: int) -> None:
     """Drop a location: the session goes back to the one detected from the car's last position."""
     db.execute("DELETE FROM session_locations WHERE start_ts = ?", (int(start_ts),))
     db.commit()

@@ -6,27 +6,29 @@ import argparse
 import datetime as dt
 import json
 import re
+import sqlite3
 from contextlib import closing
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from . import charging, collect, config, costs, derive, insights
 
-DB_PATH = None  # optional override (primarily for tests)
+DB_PATH: str | None = None  # optional override (primarily for tests)
 
 
-def week_id(day):
+def week_id(day: dt.date) -> str:
     iso = day.isocalendar()
     return f"{iso.year}-W{iso.week:02d}"
 
 
-def week_start(wid):
+def week_start(wid: str) -> dt.date:
     year, week = wid.split("-W")
     return dt.date.fromisocalendar(int(year), int(week), 1)
 
 
-def last_full_week(now):
+def last_full_week(now: dt.datetime) -> str:
     """ISO week id of the most recent Monday-to-Sunday week that has ended."""
     return last_full("week", now)
 
@@ -35,11 +37,11 @@ KINDS = ("week", "month", "quarter", "year")
 _PATTERNS = {"week": r"\d{4}-W\d{2}", "month": r"\d{4}-\d{2}", "quarter": r"\d{4}-Q[1-4]", "year": r"\d{4}"}
 
 
-def kind_of(pid):
+def kind_of(pid: str) -> str:
     return bounds(pid)[0]
 
 
-def bounds(pid):
+def bounds(pid: str) -> tuple[str, dt.date, dt.date]:
     """(kind, first local day, first day after the period) for a period id."""
     kind = next((k for k, pat in _PATTERNS.items() if re.fullmatch(pat, pid)), None)
     if kind is None:
@@ -57,7 +59,7 @@ def bounds(pid):
     return kind, start, dt.date(year + (nxt - 1) // 12, (nxt - 1) % 12 + 1, 1)
 
 
-def period_id(kind, day):
+def period_id(kind: str, day: dt.date) -> str:
     """Id of the period of `kind` that contains `day`."""
     if kind == "week":
         return week_id(day)
@@ -68,17 +70,17 @@ def period_id(kind, day):
     return str(day.year)
 
 
-def previous(pid):
+def previous(pid: str) -> str:
     kind, start, _ = bounds(pid)
     return period_id(kind, start - dt.timedelta(days=1))
 
 
-def last_full(kind, now):
+def last_full(kind: str, now: dt.datetime) -> str:
     """Id of the most recent period of `kind` that has ended at `now`."""
     return previous(period_id(kind, now.date()))
 
 
-def label(pid):
+def label(pid: str) -> str:
     """Readable name: 'Week 47 · 16–22 Nov 2026', 'November 2026', 'Q4 2026', '2026'."""
     kind, start, end = bounds(pid)
     last = end - dt.timedelta(days=1)
@@ -90,7 +92,7 @@ def label(pid):
     return f"{pid[-2:]} {pid[:4]}" if kind == "quarter" else pid
 
 
-def periods_with_data(trips, sessions, kind, tz):
+def periods_with_data(trips: pd.DataFrame, sessions: pd.DataFrame, kind: str, tz: dt.tzinfo | str) -> list[str]:
     """Ids of periods of `kind` that have at least one trip or charge session, newest first."""
     if kind not in KINDS:
         raise ValueError(f"unknown period kind: {kind!r}")
@@ -102,22 +104,22 @@ def periods_with_data(trips, sessions, kind, tz):
     return sorted(ids, key=lambda pid: bounds(pid)[1], reverse=True)
 
 
-def _local(df, col, tz):
+def _local(df: pd.DataFrame, col: str, tz: dt.tzinfo | str) -> pd.Series:
     return df[col].dt.tz_convert(tz)
 
 
-def _in(df, col, start, end, tz):
+def _in(df: pd.DataFrame, col: str, start: pd.Timestamp, end: pd.Timestamp, tz: dt.tzinfo | str) -> pd.DataFrame:
     if df.empty:
         return df
     t = _local(df, col, tz)
     return df[(t >= start) & (t < end)]
 
 
-def _num(x, digits=1):
+def _num(x: Any, digits: int = 1) -> float | None:
     return None if x is None or pd.isna(x) else round(float(x), digits)
 
 
-def _driving(trips):
+def _driving(trips: pd.DataFrame) -> dict[str, Any]:
     km = trips["km"].sum() if len(trips) else 0.0
     return {
         "trips": int(len(trips)),
@@ -130,7 +132,7 @@ def _driving(trips):
     }
 
 
-def _charging(sessions):
+def _charging(sessions: pd.DataFrame) -> dict[str, Any]:
     if sessions.empty:
         return {"sessions": 0, "kwh": 0.0, "cost_eur": None, "peak_kw": None, "by_location": [], "partial_sessions": 0}
     by_loc = []
@@ -155,7 +157,7 @@ def _charging(sessions):
     }
 
 
-def summary(db, pid):
+def summary(db: sqlite3.Connection, pid: str) -> dict[str, Any]:
     """Summary dict for period `pid` (week, month, quarter or year), with the previous period's driving and
     charging for comparison, and a month-by-month breakdown for quarters and years."""
     cfg = config.load()
@@ -177,7 +179,7 @@ def summary(db, pid):
         locations=costs.load_locations(db),
     )
 
-    def window(a, b):
+    def window(a: pd.Timestamp, b: pd.Timestamp) -> tuple[pd.DataFrame, pd.DataFrame]:
         return _in(trips, "start", a, b, tz), _in(sessions, "start", a, b, tz)
 
     t, s = window(start, end)
@@ -260,7 +262,7 @@ def summary(db, pid):
     return out
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser(description="Print a period's stats as JSON")
     ap.add_argument("--period", default="last", help="period id (2026-W46, 2026-11, 2026-Q4, 2026), or 'last' (week)")
     args = ap.parse_args()

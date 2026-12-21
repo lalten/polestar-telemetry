@@ -2,6 +2,7 @@
 
 import time
 from pathlib import Path
+from typing import Never
 
 import pytest
 import streamlit as st
@@ -13,7 +14,7 @@ from tests import synthetic_db
 
 
 @pytest.fixture(scope="module")
-def demo_db(tmp_path_factory):
+def demo_db(tmp_path_factory: pytest.TempPathFactory) -> str:
     path = str(tmp_path_factory.mktemp("demo") / "demo.db")
     db = collect.connect(path)
     for _ts, domain, payload in sorted(synthetic_db.build(time.time() - 120), key=lambda e: e[0]):
@@ -23,7 +24,7 @@ def demo_db(tmp_path_factory):
 
 
 @pytest.fixture
-def app(demo_db, monkeypatch):
+def app(demo_db: str, monkeypatch: pytest.MonkeyPatch) -> AppTest:
     monkeypatch.setattr(collect, "DB_PATH", demo_db)
     monkeypatch.setenv("CONFIG_PATH", str(Path(__file__).parent / "synthetic_config.toml"))
     monkeypatch.setenv("AUTH_ADMINS", "owner@example.com")
@@ -45,7 +46,7 @@ def app(demo_db, monkeypatch):
     return at
 
 
-def test_dashboard_renders_without_exceptions(app):
+def test_dashboard_renders_without_exceptions(app: AppTest) -> None:
     at = app.run()
     assert not at.exception
     assert [t.label for t in at.tabs][:9] == [
@@ -61,7 +62,9 @@ def test_dashboard_renders_without_exceptions(app):
     ]
 
 
-def test_report_tab_is_hidden_when_the_integration_is_disabled(app, tmp_path, monkeypatch):
+def test_report_tab_is_hidden_when_the_integration_is_disabled(
+    app: AppTest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     cfg = tmp_path / "off.toml"
     cfg.write_text(
         (Path(__file__).parent / "synthetic_config.toml").read_text().replace("enabled = true", "enabled = false")
@@ -83,7 +86,7 @@ def test_report_tab_is_hidden_when_the_integration_is_disabled(app, tmp_path, mo
     ]
 
 
-def test_battery_capacity_persists_in_settings_not_a_module_global(app, demo_db):
+def test_battery_capacity_persists_in_settings_not_a_module_global(app: AppTest, demo_db: str) -> None:
     default = derive.BATTERY_KWH
     at = app.run()
     at.number_input(key="set_battery_kwh").set_value(60.0)
@@ -94,7 +97,7 @@ def test_battery_capacity_persists_in_settings_not_a_module_global(app, demo_db)
         assert settings.load_overrides(db)["battery_kwh"] == 60.0
 
 
-def test_data_tab_shows_webhook_domains(app, demo_db):
+def test_data_tab_shows_webhook_domains(app: AppTest, demo_db: str) -> None:
     t = int(time.time() * 1000)
     body = {"apiVersion": "2.1", "timestamp": t, "speed": 12.5, "drivingPoints": [{"driving_point_epoch_time": t}]}
     with collect.connect(demo_db) as db:
@@ -116,7 +119,7 @@ def test_data_tab_shows_webhook_domains(app, demo_db):
         st.cache_data.clear()
 
 
-def test_unconfigured_oidc_blocks_dashboard(app, monkeypatch):
+def test_unconfigured_oidc_blocks_dashboard(app: AppTest, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(auth, "configured", lambda: False)
     st.cache_data.clear()
     monkeypatch.setattr(derive, "load", lambda *_: pytest.fail("telemetry read without auth config"))
@@ -126,7 +129,7 @@ def test_unconfigured_oidc_blocks_dashboard(app, monkeypatch):
     assert any("Authentication is not configured" in e.value for e in at.error)
 
 
-def test_cost_can_be_set_and_reset_as_admin(app, demo_db):
+def test_cost_can_be_set_and_reset_as_admin(app: AppTest, demo_db: str) -> None:
     at = app.run()
     assert not at.exception
     amount = next(n for n in at.number_input if n.label == "Total paid (€)")
@@ -143,7 +146,7 @@ def test_cost_can_be_set_and_reset_as_admin(app, demo_db):
         assert costs.load(db) == {}
 
 
-def test_location_can_be_set_and_reset_as_admin(app, demo_db):
+def test_location_can_be_set_and_reset_as_admin(app: AppTest, demo_db: str) -> None:
     at = app.run()
     pick = next(s for s in at.selectbox if s.label == "Location")
     pick.set_value("Other place…").run()
@@ -159,7 +162,7 @@ def test_location_can_be_set_and_reset_as_admin(app, demo_db):
         assert costs.load_locations(db) == {}
 
 
-def test_report_tab_warns_about_a_failed_report_of_the_period_kind(app, demo_db):
+def test_report_tab_warns_about_a_failed_report_of_the_period_kind(app: AppTest, demo_db: str) -> None:
     with collect.connect(demo_db) as db:
         report.record_failure(db, "2026-02", "failed while generating the report (exit 1)")
     try:
@@ -177,7 +180,7 @@ def test_report_tab_warns_about_a_failed_report_of_the_period_kind(app, demo_db)
             db.commit()
 
 
-def test_report_tab_follows_the_period(app, demo_db):
+def test_report_tab_follows_the_period(app: AppTest, demo_db: str) -> None:
     with collect.connect(demo_db) as db:
         report.store(db, "2026-W40", "## A test week", {"driving": {"trips": 1}}, "sonnet")
         report.store(db, "2026-Q3", "## A test quarter", {}, "sonnet")
@@ -210,7 +213,7 @@ def test_report_tab_follows_the_period(app, demo_db):
             db.commit()
 
 
-def test_period_can_be_the_last_day(app):
+def test_period_can_be_the_last_day(app: AppTest) -> None:
     at = app.run()
     sel = at.segmented_control(key="period")
     assert sel.options[0] == "1 day" and sel.value == 30
@@ -218,7 +221,9 @@ def test_period_can_be_the_last_day(app):
     assert not at.exception
 
 
-def test_oidc_login_gate_blocks_logged_out_unverified_and_unauthorized(app, monkeypatch):
+def test_oidc_login_gate_blocks_logged_out_unverified_and_unauthorized(
+    app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(auth, "configured", lambda: True)
     monkeypatch.setenv("AUTH_ADMINS", "owner@example.com")
 
@@ -251,7 +256,7 @@ def test_oidc_login_gate_blocks_logged_out_unverified_and_unauthorized(app, monk
     assert [b.label for b in at.button] == ["Sign out"]
 
 
-def test_invited_viewer_can_read_but_not_edit(app, demo_db, monkeypatch):
+def test_invited_viewer_can_read_but_not_edit(app: AppTest, demo_db: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
     with collect.connect(demo_db) as db:
         auth.upsert_user(db, "viewer@example.com", is_admin=False, cfg={"auth": {"admins": ["owner@example.com"]}})
@@ -284,7 +289,7 @@ def test_invited_viewer_can_read_but_not_edit(app, demo_db, monkeypatch):
             db.commit()
 
 
-def test_now_fragment_gates_revoked_viewer(app, demo_db, monkeypatch):
+def test_now_fragment_gates_revoked_viewer(app: AppTest, demo_db: str, monkeypatch: pytest.MonkeyPatch) -> None:
     with collect.connect(demo_db) as db:
         auth.upsert_user(db, "viewer@example.com", is_admin=False, cfg={"auth": {"admins": ["owner@example.com"]}})
     try:
@@ -311,7 +316,7 @@ def test_now_fragment_gates_revoked_viewer(app, demo_db, monkeypatch):
             db.commit()
 
 
-def test_users_tab_invite_promote_demote_and_remove(app, demo_db):
+def test_users_tab_invite_promote_demote_and_remove(app: AppTest, demo_db: str) -> None:
     try:
         at = app.run()
         assert not at.exception
@@ -325,19 +330,19 @@ def test_users_tab_invite_promote_demote_and_remove(app, demo_db):
         assert not at.exception
         assert any("Added driver@example.com." in s.value for s in at.success)
         with collect.connect(demo_db) as db:
-            assert auth.get_user(db, "driver@example.com")["is_admin"] is False
+            assert (user := auth.get_user(db, "driver@example.com")) and user["is_admin"] is False
 
         # Promote to admin
         next(b for b in at.button if b.key == "user_role_driver@example.com").click().run()
         assert not at.exception
         with collect.connect(demo_db) as db:
-            assert auth.get_user(db, "driver@example.com")["is_admin"] is True
+            assert (user := auth.get_user(db, "driver@example.com")) and user["is_admin"] is True
 
         # Demote back to viewer
         next(b for b in at.button if b.key == "user_role_driver@example.com").click().run()
         assert not at.exception
         with collect.connect(demo_db) as db:
-            assert auth.get_user(db, "driver@example.com")["is_admin"] is False
+            assert (user := auth.get_user(db, "driver@example.com")) and user["is_admin"] is False
 
         # Remove user
         next(b for b in at.button if b.key == "user_rm_driver@example.com").click().run()
@@ -350,7 +355,7 @@ def test_users_tab_invite_promote_demote_and_remove(app, demo_db):
             db.commit()
 
 
-def test_place_labels_can_be_set_and_removed(app, demo_db):
+def test_place_labels_can_be_set_and_removed(app: AppTest, demo_db: str) -> None:
     at = app.run()
     assert not at.exception
     pick = at.selectbox(key="path_label_pick")
@@ -370,7 +375,9 @@ def test_place_labels_can_be_set_and_removed(app, demo_db):
         assert path.load_labels(db) == {}
 
 
-def test_timezone_change_refreshes_dashboard(app, demo_db, tmp_path, monkeypatch):
+def test_timezone_change_refreshes_dashboard(
+    app: AppTest, demo_db: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     base = (Path(__file__).parent / "synthetic_config.toml").read_text()
     cfg = tmp_path / "config.toml"
     cfg.write_text(base.replace('timezone = "Europe/Stockholm"', 'timezone = "UTC"'))
@@ -388,7 +395,9 @@ def test_timezone_change_refreshes_dashboard(app, demo_db, tmp_path, monkeypatch
     assert not any(f"Last battery event {last:%d %b %H:%M}" in c.value for c in at.caption)
 
 
-def test_negative_tariff_cost_clamps_manual_input_to_zero(app, tmp_path, monkeypatch):
+def test_negative_tariff_cost_clamps_manual_input_to_zero(
+    app: AppTest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     cfg = tmp_path / "neg.toml"
     cfg.write_text('timezone = "Europe/Stockholm"\n[pricing]\ndefault_price_per_kwh = -0.10\n')
     monkeypatch.setenv("CONFIG_PATH", str(cfg))
@@ -398,7 +407,9 @@ def test_negative_tariff_cost_clamps_manual_input_to_zero(app, tmp_path, monkeyp
     assert next(n for n in at.number_input if n.label == "Total paid (€)").value == 0.0
 
 
-def test_air_tab_with_aqi_only_readings_renders_cleanly(app, tmp_path, monkeypatch):
+def test_air_tab_with_aqi_only_readings_renders_cleanly(
+    app: AppTest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     path = str(tmp_path / "aqi_only.db")
     now = int(time.time()) - 120
     with collect.connect(path) as db:
@@ -419,7 +430,7 @@ def test_air_tab_with_aqi_only_readings_renders_cleanly(app, tmp_path, monkeypat
     assert any(m.label == "Car's air index" and m.value == "22" for m in at.metric)
 
 
-def _clear_reports(demo_db):
+def _clear_reports(demo_db: str) -> None:
     with collect.connect(demo_db) as db:
         db.execute("DELETE FROM reports")
         db.execute("DELETE FROM report_failures")
@@ -427,18 +438,22 @@ def _clear_reports(demo_db):
         db.commit()
 
 
-def test_report_trigger_without_api_key_shows_hint(app):
+def test_report_trigger_without_api_key_shows_hint(app: AppTest) -> None:
     at = app.run()
     assert not at.exception
     assert any("no report API key found" in c.value for c in at.caption)
     assert not [b for b in at.button if b.label in ("Generate report", "Regenerate report", "Run due reports")]
 
 
-def test_report_trigger_generates_and_switches_to_regenerate(app, demo_db, monkeypatch):
+def test_report_trigger_generates_and_switches_to_regenerate(
+    app: AppTest, demo_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
     calls = []
 
-    def fake_llm(prompt, provider, model, api_key, base_url=None, http=None):
+    def fake_llm(
+        prompt: str, provider: str, model: str, api_key: str, base_url: str | None = None, http: object = None
+    ) -> str:
         calls.append(prompt)
         return "## Synthetic month\n- Smooth driving."
 
@@ -459,10 +474,14 @@ def test_report_trigger_generates_and_switches_to_regenerate(app, demo_db, monke
         _clear_reports(demo_db)
 
 
-def test_report_trigger_failures_record_or_preserve(app, demo_db, monkeypatch):
+def test_report_trigger_failures_record_or_preserve(
+    app: AppTest, demo_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
 
-    def boom(prompt, provider, model, api_key, base_url=None, http=None):
+    def boom(
+        prompt: str, provider: str, model: str, api_key: str, base_url: str | None = None, http: object = None
+    ) -> Never:
         raise RuntimeError("anthropic API returned HTTP 500: boom")
 
     monkeypatch.setattr(report, "call_llm", boom)
@@ -484,15 +503,17 @@ def test_report_trigger_failures_record_or_preserve(app, demo_db, monkeypatch):
         assert any("Could not regenerate" in e.value and "existing report was kept" in e.value for e in at.error)
         assert any("Existing report" in m.value for m in at.markdown)
         with collect.connect(demo_db) as db:
-            assert report.get(db, target)["markdown"] == "## Existing report"
+            assert (got := report.get(db, target)) and got["markdown"] == "## Existing report"
     finally:
         _clear_reports(demo_db)
 
 
-def test_report_trigger_all_view_runs_due_reports(app, demo_db, monkeypatch):
+def test_report_trigger_all_view_runs_due_reports(app: AppTest, demo_db: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
 
-    def fake_llm(prompt, provider, model, api_key, base_url=None, http=None):
+    def fake_llm(
+        prompt: str, provider: str, model: str, api_key: str, base_url: str | None = None, http: object = None
+    ) -> str:
         return "## Due report\n- Solid."
 
     monkeypatch.setattr(report, "call_llm", fake_llm)
@@ -509,7 +530,7 @@ def test_report_trigger_all_view_runs_due_reports(app, demo_db, monkeypatch):
         _clear_reports(demo_db)
 
 
-def test_report_schedule_can_be_updated_as_admin(app, demo_db):
+def test_report_schedule_can_be_updated_as_admin(app: AppTest, demo_db: str) -> None:
     try:
         at = app.run()
         assert not at.exception

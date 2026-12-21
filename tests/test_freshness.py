@@ -1,5 +1,9 @@
 """Tests for polestar.freshness: check_and_notify transitions, privacy, error handling, and --check CLI."""
 
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+
 import httpx
 import pytest
 
@@ -11,16 +15,20 @@ NTFY = "https://ntfy.test/topic"
 
 
 @pytest.fixture
-def db(tmp_path):
+def db(tmp_path: Path) -> sqlite3.Connection:
     return connect(str(tmp_path / "t.db"))
 
 
+Call = tuple[str, str, dict[str, str], str]  # method, url, headers, body
+Recorder = tuple[Callable[..., httpx.Client], list[Call]]
+
+
 @pytest.fixture
-def recorder():
+def recorder() -> Recorder:
     calls = []
 
-    def make(fail=False):
-        def handler(request):
+    def make(fail: bool = False) -> httpx.Client:
+        def handler(request: httpx.Request) -> httpx.Response:
             calls.append((request.method, str(request.url), dict(request.headers), request.content.decode()))
             if fail:
                 raise httpx.ConnectError("offline", request=request)
@@ -31,12 +39,12 @@ def recorder():
     return make, calls
 
 
-def set_last_ok(db, ts):
+def set_last_ok(db: sqlite3.Connection, ts: float) -> None:
     db.execute("INSERT INTO poll_status VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET last_ok = excluded.last_ok", (ts,))
     db.commit()
 
 
-def test_before_first_poll_does_nothing(db, recorder):
+def test_before_first_poll_does_nothing(db: sqlite3.Connection, recorder: Recorder) -> None:
     make, calls = recorder
     cfg = {"alerts": {"stale_hours": 6}}
     assert (
@@ -46,7 +54,7 @@ def test_before_first_poll_does_nothing(db, recorder):
     assert calls == []
 
 
-def test_fresh_pings_heartbeat_only(db, recorder):
+def test_fresh_pings_heartbeat_only(db: sqlite3.Connection, recorder: Recorder) -> None:
     make, calls = recorder
     set_last_ok(db, 1000)
     cfg = {"alerts": {"stale_hours": 6}}
@@ -57,7 +65,7 @@ def test_fresh_pings_heartbeat_only(db, recorder):
     assert [(m, u) for m, u, _, _ in calls] == [("GET", HB)]
 
 
-def test_stale_pings_fail_and_notifies_once(db, recorder):
+def test_stale_pings_fail_and_notifies_once(db: sqlite3.Connection, recorder: Recorder) -> None:
     make, calls = recorder
     set_last_ok(db, 0)
     cfg = {"alerts": {"stale_hours": 6}}
@@ -81,7 +89,7 @@ def test_stale_pings_fail_and_notifies_once(db, recorder):
     assert "7 h (limit 6 h)" in posts[0][2]
 
 
-def test_recovery_notifies_once(db, recorder):
+def test_recovery_notifies_once(db: sqlite3.Connection, recorder: Recorder) -> None:
     make, calls = recorder
     set_last_ok(db, 990)
     cfg = {"alerts": {"stale_hours": 6}}
@@ -100,7 +108,7 @@ def test_recovery_notifies_once(db, recorder):
     assert posts == [("Polestar data is flowing again", "the collector is polling normally")]
 
 
-def test_respects_config_stale_hours(db, recorder):
+def test_respects_config_stale_hours(db: sqlite3.Connection, recorder: Recorder) -> None:
     make, calls = recorder
     set_last_ok(db, 0)
     cfg = {"alerts": {"stale_hours": 2}}
@@ -113,7 +121,7 @@ def test_respects_config_stale_hours(db, recorder):
     assert len(calls) == 1 and calls[0][0] == "POST" and "(limit 2 h)" in calls[0][3]
 
 
-def test_notification_contains_no_db_data(db, recorder):
+def test_notification_contains_no_db_data(db: sqlite3.Connection, recorder: Recorder) -> None:
     make, calls = recorder
     db.execute("INSERT INTO snapshots VALUES ('SECRET_VIN_123', 'battery', 'e1', 100, NULL, '{\"secret\": true}')")
     set_last_ok(db, 0)
@@ -123,7 +131,7 @@ def test_notification_contains_no_db_data(db, recorder):
         assert "SECRET_VIN_123" not in url + str(headers) + body
 
 
-def test_network_errors_are_swallowed(db, recorder):
+def test_network_errors_are_swallowed(db: sqlite3.Connection, recorder: Recorder) -> None:
     make, _ = recorder
     set_last_ok(db, 0)
     cfg = {"alerts": {"stale_hours": 1}}
@@ -136,7 +144,9 @@ def test_network_errors_are_swallowed(db, recorder):
 
 
 @pytest.mark.parametrize("last_ok,expected_code", [(None, 0), (2 * 3600, 0), (0, 1)])
-def test_check_cli_exit_code(tmp_path, monkeypatch, last_ok, expected_code):
+def test_check_cli_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, last_ok: float | None, expected_code: int
+) -> None:
     db_path = tmp_path / "t.db"
     db = connect(str(db_path))
     if last_ok is not None:
@@ -152,7 +162,9 @@ def test_check_cli_exit_code(tmp_path, monkeypatch, last_ok, expected_code):
     assert exc.value.code == expected_code
 
 
-def test_alert_urls_from_toml_and_env_override(db, tmp_path, monkeypatch, recorder):
+def test_alert_urls_from_toml_and_env_override(
+    db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorder: Recorder
+) -> None:
     from polestar import config
 
     make, calls = recorder

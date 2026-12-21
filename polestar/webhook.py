@@ -13,10 +13,12 @@ import hmac
 import json
 import sqlite3
 from contextlib import closing
+from typing import Any
 
 import uvicorn
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
@@ -27,14 +29,14 @@ PORT = 8502
 MAX_BODY = 16 * 1024 * 1024  # a charging session carries all its charging points
 
 
-def _ms(obj, key):
+def _ms(obj: dict[str, Any], key: str) -> float:
     v = obj.get(key)
     if isinstance(v, bool) or not isinstance(v, int | float):
         raise ValueError(f"{key}: epoch time in ms expected")
     return v
 
 
-def rows(payload):
+def rows(payload: object) -> list[tuple[str, str, float, dict[str, Any]]]:
     """(domain, event_id, ts, data) for each snapshot in one webhook body; ValueError if it is malformed."""
     if not isinstance(payload, dict) or not str(payload.get("apiVersion", "")).startswith("2."):
         raise ValueError("Car Stats Viewer API 2.x JSON object expected")
@@ -58,7 +60,7 @@ def rows(payload):
     return out
 
 
-def ingest(db, vin, payload):
+def ingest(db: sqlite3.Connection, vin: str, payload: object) -> dict[str, int]:
     """Store one webhook body (all or nothing); returns the new rows per domain."""
     new = {}
     for domain, event_id, ts, data in rows(payload):
@@ -67,7 +69,7 @@ def ingest(db, vin, payload):
     return new
 
 
-def authorized(header, username, password):
+def authorized(header: str | None, username: str, password: str) -> bool:
     """True if an `Authorization: Basic` header carries exactly this username and password."""
     if not (header and header.startswith("Basic ")):
         return False
@@ -78,20 +80,20 @@ def authorized(header, username, password):
     return hmac.compare_digest(given, f"{username}:{password}".encode())
 
 
-def _error(code, message):
+def _error(code: int, message: str) -> JSONResponse:
     print(f"webhook: HTTP {code}: {message}", flush=True)  # successful posts arrive every few seconds: not logged
     headers = {"WWW-Authenticate": 'Basic realm="carstatsviewer"'} if code == 401 else None
     return JSONResponse({"error": message}, code, headers=headers)
 
 
-def _store(cfg, payload):
+def _store(cfg: config.Config, payload: object) -> dict[str, int] | None:
     """Write one validated body (runs in a worker thread); None while no VIN is known."""
     with closing(collect.connect(collect.db_path(cfg))) as db:
         vin = config.resolve_vin(db, cfg["vin"])
         return None if vin is None else ingest(db, vin, payload)
 
 
-async def receive(request):
+async def receive(request: Request) -> JSONResponse:
     cfg = await run_in_threadpool(config.load)  # reads UI overrides from SQLite
     creds = cfg["carstatsviewer"]
     if not (creds["username"] and creds["password"]):  # fail closed
@@ -117,14 +119,14 @@ async def receive(request):
     return JSONResponse({"new": new})
 
 
-async def health(request):
+async def health(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
 app = Starlette(routes=[Route("/health", health), Route("/{path:path}", receive, methods=["POST"])])
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser(description="Car Stats Viewer webhook receiver")
     ap.add_argument("--host", default="127.0.0.1")
     args = ap.parse_args()

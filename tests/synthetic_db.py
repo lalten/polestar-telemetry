@@ -7,10 +7,12 @@ The last event is a charging session in progress at the office car park, ending 
 import datetime as dt
 import os
 import random
+import sqlite3
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -23,15 +25,16 @@ BATTERY_KWH = 78
 HOME, OFFICE, FAST = (57.6950, 11.9400), (57.7089, 11.9746), (58.2840, 12.2900)
 DAYS = 75
 rnd = random.Random(46)
+Event = tuple[float, str, dict[str, Any]]  # (epoch seconds, domain, payload)
 
 
 class Car:
-    def __init__(self, now):
+    def __init__(self, now: float) -> None:
         self.now, self.db = now, None
         self.soc, self.odo, self.pos = 64.0, 18_400_000, HOME  # odometer in metres
-        self.ev = []
+        self.ev: list[Event] = []
 
-    def add(self, ts, domain, payload):
+    def add(self, ts: float, domain: str, payload: dict[str, Any]) -> None:
         self.ev.append(
             (
                 ts,
@@ -40,7 +43,7 @@ class Car:
             )
         )
 
-    def battery(self, ts, charging=None, kw=0.0, plugged=False):
+    def battery(self, ts: float, charging: str | None = None, kw: float = 0.0, plugged: bool = False) -> None:
         ctype = {"ac": "CHARGING_TYPE_AC", "dc": "CHARGING_TYPE_DC"}.get(charging)
         self.add(
             ts,
@@ -64,7 +67,7 @@ class Car:
             },
         )
 
-    def place(self, ts, pos):
+    def place(self, ts: float, pos: tuple[float, float]) -> None:
         self.pos = pos
         self.add(
             ts,
@@ -77,7 +80,7 @@ class Car:
             },
         )
 
-    def drive(self, start, km, dest):
+    def drive(self, start: float, km: float, dest: tuple[float, float]) -> float:
         km *= rnd.uniform(0.95, 1.06)
         minutes = km / rnd.uniform(32, 70) * 60 + 4
         end = start + minutes * 60
@@ -100,7 +103,7 @@ class Car:
         self.place(end + 30, dest)
         return end + 60
 
-    def charge(self, start, target, kind, max_minutes=600, close=True):
+    def charge(self, start: float, target: float, kind: str, max_minutes: float = 600, close: bool = True) -> float:
         self.battery(start - 120, plugged=False)
         ts, n = start, 0
         while self.soc < target and n * 5 < max_minutes and ts < self.now - 90:
@@ -116,19 +119,19 @@ class Car:
             self.battery(ts, plugged=True)
         return ts + 60
 
-    def idle(self, ts):
+    def idle(self, ts: float) -> None:
         self.soc = max(5.0, self.soc - rnd.uniform(0.0, 0.6))
         self.battery(ts)
 
 
-def at(day, hhmm, jitter=15):
+def at(day: date, hhmm: str, jitter: float = 15) -> float:
     h, m = map(int, hhmm.split(":"))
     return (
         datetime(day.year, day.month, day.day, h, m, tzinfo=TZ) + timedelta(minutes=rnd.uniform(-jitter, jitter))
     ).timestamp()
 
 
-def build(now):
+def build(now: float) -> list[Event]:
     car = Car(now)
     today = datetime.fromtimestamp(now, TZ).date()
     for back in range(DAYS, 0, -1):
@@ -249,7 +252,7 @@ def build(now):
     return car.ev
 
 
-def sample_report(w):
+def sample_report(w: dict[str, Any]) -> str:
     """A hand-written stand-in for an AI report, filled with the period's own (synthetic) figures."""
     d, pd_, c, pc, b = (
         w["driving"],
@@ -288,7 +291,7 @@ def sample_report(w):
     )
 
 
-def add_reports(db, now):
+def add_reports(db: sqlite3.Connection, now: dt.datetime) -> None:
     """Store a sample report for each of the last two full weeks (the Report tab's week picker) and the last full
     month (its 30 days view), when the synthetic data covers them."""
     pids = [stats.last_full_week(now - dt.timedelta(days=back)) for back in (0, 7)] + [stats.last_full("month", now)]
@@ -298,7 +301,7 @@ def add_reports(db, now):
             report.store(db, pid, sample_report(w), w, "hand-written sample")
 
 
-def main():
+def main() -> None:
     os.environ.setdefault(
         "CONFIG_PATH", str(Path(__file__).with_name("synthetic_config.toml"))
     )  # the sample report needs the synthetic tariffs
