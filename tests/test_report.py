@@ -477,7 +477,7 @@ def test_periods_with_data_returns_newest_first() -> None:
     assert stats.periods_with_data(trips, sessions, "week", TZ) == ["2026-W23", "2026-W21", "2026-W20"]
     assert stats.periods_with_data(pd.DataFrame(), pd.DataFrame(), "month", TZ) == []
     with pytest.raises(ValueError, match="unknown period kind"):
-        stats.periods_with_data(trips, sessions, "decade", TZ)
+        stats.periods_with_data(trips, sessions, "decade", TZ)  # ty: ignore[invalid-argument-type]
 
 
 def test_provider_status(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -516,7 +516,7 @@ def test_run_period_data_gate_skips_empty_period(db: sqlite3.Connection, monkeyp
     calls = []
     http = _mock_http(lambda req: (calls.append(req), httpx.Response(200, json={}))[1])
     res = report.run_period(db, "2026-W25", http=http)
-    assert res["status"] == "no_data" and "No trips or charge sessions" in res["error"]
+    assert res["status"] == "no_data" and "No trips or charge sessions" in (res["error"] or "")
     assert calls == [] and report.latest_failure(db) is None and not report.exists(db, "2026-W25")
 
 
@@ -528,7 +528,7 @@ def test_run_period_failures_preserve_existing_and_record_new(
     monkeypatch.setattr(report.time, "sleep", lambda _: None)
 
     res = report.run_period(db, "2026-W20", http=bad)
-    assert res["status"] == "failed" and res["preserved"] is False and "HTTP 500" in res["error"]
+    assert res["status"] == "failed" and res["preserved"] is False and "HTTP 500" in (res["error"] or "")
     assert not report.exists(db, "2026-W20")
     assert (f := report.latest_failure(db)) and f["week"] == "2026-W20"
 

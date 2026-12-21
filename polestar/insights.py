@@ -3,10 +3,19 @@
 All of these are estimates from sparse, event-driven snapshots."""
 
 from datetime import tzinfo
+from typing import TypedDict
 
 import pandas as pd
 
 DRIVING_MODES = {"USAGE_MODE_DRIVING", "USAGE_MODE_ACTIVE", "USAGE_MODE_ENGINE_ON"}
+
+
+class RealRange(TypedDict):
+    km_per_pct: float
+    range_100_km: float
+    trips: int  # trips the estimate is based on
+
+
 MAX_DRIVING_HOURS = 12  # longer driving spans usually mean a missed stop event / telemetry gap
 
 
@@ -34,7 +43,7 @@ def availability_states(availability: pd.DataFrame | None) -> pd.DataFrame:
     return pd.DataFrame({"time": a["time"].to_numpy(), "state": states})
 
 
-def real_range(trips: pd.DataFrame, min_soc_drop: float = 2) -> dict[str, float] | None:
+def real_range(trips: pd.DataFrame, min_soc_drop: float = 2) -> RealRange | None:
     """Measured range: km driven per % of SoC, extrapolated to 100 %. None if no usable trips."""
     if trips.empty:
         return None

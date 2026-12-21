@@ -8,7 +8,7 @@ import re
 import sqlite3
 from collections.abc import Iterable
 from contextlib import closing
-from typing import Any, TypeGuard
+from typing import Any, Literal, NotRequired, TypedDict, TypeGuard
 from urllib.parse import urlparse
 from urllib.request import pathname2url
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -19,8 +19,38 @@ VALID_PROVIDERS = ("anthropic", "openai", "gemini", "mistral", "xai")
 VALID_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
+
+# a [[location.tariff]] window: from = "23:00", to = "07:00", optionally only on some weekdays
+Tariff = TypedDict("Tariff", {"from": str, "to": str, "price_per_kwh": float, "days": NotRequired[list[str]]})
+
+
+class Pricing(TypedDict):
+    price_per_kwh: float  # base price, where no tariff window applies
+    tariff: NotRequired[list[Tariff]]
+
+
+class Location(Pricing):
+    name: str
+    lat: float
+    lon: float
+    radius_m: float
+    session_fee: NotRequired[float]
+
+
+class Spec(TypedDict):
+    type: Literal["timezone", "float", "int", "num", "str", "url", "bool", "enum", "locations"]
+    secret: bool  # a credential or webhook URL: write-only in the UI
+    nullable: NotRequired[bool]
+    min: NotRequired[float]
+    gt: NotRequired[float]
+    max: NotRequired[float]
+    max_len: NotRequired[int]
+    no_whitespace: NotRequired[bool]
+    choices: NotRequired[tuple[str, ...]]
+
+
 # Registry of all UI-editable settings (bootstrap keys db_path, auth.*, backup.dir are excluded).
-SPECS: dict[str, dict[str, Any]] = {
+SPECS: dict[str, Spec] = {
     "timezone": {"type": "timezone", "secret": False},
     "battery_kwh": {"type": "float", "min": 40.0, "max": 150.0, "secret": False},
     "polestar.vin": {"type": "str", "nullable": True, "max_len": 64, "no_whitespace": True, "secret": False},
@@ -80,7 +110,7 @@ def _validate_url(key: str, value: object) -> str | None:
     return text
 
 
-def _validate_num_bounds(key: str, value: float, spec: dict[str, Any]) -> None:
+def _validate_num_bounds(key: str, value: float, spec: Spec) -> None:
     if "min" in spec and value < spec["min"]:
         raise ValueError(f"{key} must be at least {spec['min']}")
     if "gt" in spec and value <= spec["gt"]:
@@ -89,7 +119,7 @@ def _validate_num_bounds(key: str, value: float, spec: dict[str, Any]) -> None:
         raise ValueError(f"{key} must be at most {spec['max']}")
 
 
-def _validate_tariff(loc_name: str, idx: int, tariff: object) -> dict[str, Any]:
+def _validate_tariff(loc_name: str, idx: int, tariff: object) -> Tariff:
     if not isinstance(tariff, dict):
         raise ValueError(f"location {loc_name!r} tariff #{idx + 1} must be an object")
     frm = str(tariff.get("from", "")).strip()
@@ -101,7 +131,7 @@ def _validate_tariff(loc_name: str, idx: int, tariff: object) -> dict[str, Any]:
     price = tariff.get("price_per_kwh")
     if not _is_number(price) or price < 0:
         raise ValueError(f"location {loc_name!r} tariff #{idx + 1} price_per_kwh must be >= 0")
-    out = {"from": frm, "to": to, "price_per_kwh": float(price)}
+    out: Tariff = {"from": frm, "to": to, "price_per_kwh": float(price)}
     days = tariff.get("days")
     if days is not None:
         if not isinstance(days, list):
@@ -120,7 +150,7 @@ def _validate_tariff(loc_name: str, idx: int, tariff: object) -> dict[str, Any]:
     return out
 
 
-def _validate_locations(value: object) -> list[dict[str, Any]]:
+def _validate_locations(value: object) -> list[Location]:
     if not isinstance(value, list):
         raise ValueError("locations must be a list of location objects")
     out = []
@@ -155,7 +185,7 @@ def _validate_locations(value: object) -> list[dict[str, Any]]:
         if not _is_number(price) or price < 0:
             raise ValueError(f"location {name!r} price_per_kwh must be >= 0")
 
-        item = {
+        item: Location = {
             "name": name,
             "lat": float(lat),
             "lon": float(lon),

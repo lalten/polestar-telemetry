@@ -7,11 +7,14 @@ import os
 import sqlite3
 import sys
 import tomllib
-from typing import Any
+from typing import Any, Literal
 
 from . import settings
+from .settings import Location, Pricing, Tariff
 
 Config = dict[str, Any]  # the nested settings dict built by load_base
+ServiceStatus = Literal["ok", "soon", "overdue"]
+AirStatus = Literal["good", "moderate", "high"]
 
 DEFAULT_PATH = "config.toml"
 DEFAULT_DB_PATH = "data/telemetry.db"
@@ -99,7 +102,7 @@ def _env_bool(name: str, default: Any) -> bool:
     raise ValueError(f"invalid boolean for {name}: {v!r}")
 
 
-def _env_locations(name: str, default: Any) -> list[dict[str, Any]]:
+def _env_locations(name: str, default: Any) -> list[Location]:
     v = _env_str(name)
     if v is not None:
         try:
@@ -288,7 +291,7 @@ def _distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 6371000 * 2 * math.asin(math.sqrt(a))
 
 
-def match(cfg: Config, lat: float | None, lon: float | None) -> dict[str, Any] | None:
+def match(cfg: Config, lat: float | None, lon: float | None) -> Location | None:
     """The nearest configured location whose radius contains the point, else None."""
     if lat is None or lon is None or lat != lat or lon != lon:
         return None
@@ -314,13 +317,13 @@ def _minutes(hhmm: str) -> int:
 WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 
 
-def _applies(tariff: dict[str, Any], local_dt: dt.datetime) -> bool:
+def _applies(tariff: Tariff, local_dt: dt.datetime) -> bool:
     """A tariff with `days = ["sat", "sun"]` only applies on those weekdays (of the instant's local date)."""
     days = tariff.get("days")
     return not days or local_dt.weekday() in {WEEKDAYS[d.lower()[:3]] for d in days}
 
 
-def price_at(loc: dict[str, Any], local_dt: dt.datetime) -> float:
+def price_at(loc: Pricing, local_dt: dt.datetime) -> float:
     """Price per kWh at a local datetime: the first matching [[location.tariff]], else the base price.
 
     A window like from = "23:00", to = "07:00" crosses midnight; from = to means the whole day."""
@@ -332,7 +335,7 @@ def price_at(loc: dict[str, Any], local_dt: dt.datetime) -> float:
     return loc["price_per_kwh"]
 
 
-def cheapest_price(loc: dict[str, Any], local_dt: dt.datetime | None = None) -> float:
+def cheapest_price(loc: Pricing, local_dt: dt.datetime | None = None) -> float:
     """Lowest price per kWh on offer: the base price or any tariff.
 
     With `local_dt`, only tariffs that apply on that weekday count, so a weekend-only rate is not offered
@@ -343,7 +346,7 @@ def cheapest_price(loc: dict[str, Any], local_dt: dt.datetime | None = None) -> 
     return min(prices)
 
 
-def next_cheaper_start(loc: dict[str, Any], local_dt: dt.datetime) -> dt.datetime | None:
+def next_cheaper_start(loc: Pricing, local_dt: dt.datetime) -> dt.datetime | None:
     """Start (local datetime) of a cheaper rate beginning within the next 24 hours, or None."""
     now_price = price_at(loc, local_dt)
     best = None
@@ -358,7 +361,7 @@ def next_cheaper_start(loc: dict[str, Any], local_dt: dt.datetime) -> dt.datetim
     return best
 
 
-def service_status(cfg: Config, days: float | None, km: float | None) -> str:
+def service_status(cfg: Config, days: float | None, km: float | None) -> ServiceStatus:
     """'ok' | 'soon' (within the warn thresholds) | 'overdue', for whichever limit is closest."""
     if (days is not None and days <= 0) or (km is not None and km <= 0):
         return "overdue"
@@ -368,7 +371,7 @@ def service_status(cfg: Config, days: float | None, km: float | None) -> str:
     return "ok"
 
 
-def air_status(cfg: Config, pm25: float | None) -> str | None:
+def air_status(cfg: Config, pm25: float | None) -> AirStatus | None:
     """'good' | 'moderate' | 'high' for a PM2.5 reading against the [air] limits; None without a reading."""
     if pm25 is None or pm25 != pm25:
         return None

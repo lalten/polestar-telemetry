@@ -5,7 +5,7 @@ import math
 import os
 import sqlite3
 from contextlib import closing
-from typing import Any, Never
+from typing import Never
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -291,8 +291,9 @@ with tab_now:
     now_tab()
 
 # ---- period reports ------------------------------------------------------
-REPORT_KIND = {7: "week", 30: "month", 90: "quarter", 365: "year"}  # the Period control picks the kind of report
-ADJ = {"week": "weekly", "month": "monthly", "quarter": "quarterly", "year": "yearly"}
+# the Period control picks the kind of report
+REPORT_KIND: dict[int, stats.Kind] = {7: "week", 30: "month", 90: "quarter", 365: "year"}
+ADJ = report.ADJ
 
 
 def show_report(rdb: sqlite3.Connection, pid: str, heading: str | None = None) -> None:
@@ -310,7 +311,7 @@ def show_report(rdb: sqlite3.Connection, pid: str, heading: str | None = None) -
         st.json(json.loads(r["stats"]), expanded=1)
 
 
-def _due_notice(out: dict[str, Any]) -> tuple[str, str]:
+def _due_notice(out: report.Run) -> tuple[str, str]:
     gen = [r for r in out["results"] if r["status"] == "generated"]
     failed = [r for r in out["results"] if r["status"] == "failed"]
     parts = []
@@ -328,9 +329,9 @@ def _due_notice(out: dict[str, Any]) -> tuple[str, str]:
 
 def report_admin_panel(
     rdb: sqlite3.Connection,
-    kind: str | None,
-    reports: list[dict[str, Any]],
-    failure: dict[str, Any] | None,
+    kind: stats.Kind | None,
+    reports: list[report.ReportInfo],
+    failure: report.Failure | None,
     all_trips: pd.DataFrame,
     all_sessions: pd.DataFrame,
     now_local: pd.Timestamp,

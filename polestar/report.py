@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal, NotRequired, TypedDict
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -25,6 +25,45 @@ from dotenv import load_dotenv
 from . import collect, config, stats
 
 DB_PATH: str | None = None  # optional override (primarily for tests)
+
+Cadence = Literal["daily", "weekly", "monthly", "quarterly", "yearly"]
+RunStatus = Literal["generated", "failed", "skipped", "no_data"]
+
+
+class ReportInfo(TypedDict):
+    week: str  # the period id, of any kind
+    created_at: str
+    model: str | None
+
+
+class Report(ReportInfo):
+    markdown: str
+    stats: str  # the JSON summary the report was written from
+
+
+class Failure(TypedDict):
+    week: str
+    failed_at: str
+    error: str
+
+
+class Schedule(TypedDict):
+    enabled: bool
+    cadence: Cadence
+    last_run_date: str | None  # local YYYY-MM-DD
+
+
+class RunResult(TypedDict):
+    period: str
+    status: RunStatus
+    error: str | None
+    preserved: bool  # an earlier report of the period is still stored
+
+
+class Run(TypedDict):
+    results: list[RunResult]
+    error: NotRequired[str]
+
 
 PROMPT = """You write the %(adj)s "hot takes" for the owner of a Polestar 2. Below is a JSON summary of \
 the last %(unit)s's usage from their own telemetry tracker. All energy figures are estimates and there are no \
@@ -46,7 +85,7 @@ say so in one sentence and give the single most interesting fact available.
 JSON:
 %(json)s
 """
-ADJ = {"week": "weekly", "month": "monthly", "quarter": "quarterly", "year": "yearly"}
+ADJ: dict[stats.Kind, str] = {"week": "weekly", "month": "monthly", "quarter": "quarterly", "year": "yearly"}
 TREND = " Use by_month to point out the trend across the months."
 
 ANTHROPIC_VERSION = "2023-06-01"
@@ -136,7 +175,7 @@ def record_failure(db: sqlite3.Connection, week: str, error: str) -> None:
     db.commit()
 
 
-def _of_kind(pid: str, kind: str | None) -> bool:
+def _of_kind(pid: str, kind: stats.Kind | None) -> bool:
     try:
         actual = stats.kind_of(pid)
         return kind is None or actual == kind
@@ -144,24 +183,24 @@ def _of_kind(pid: str, kind: str | None) -> bool:
         return False
 
 
-def latest_failure(db: sqlite3.Connection, kind: str | None = None) -> dict[str, Any] | None:
+def latest_failure(db: sqlite3.Connection, kind: stats.Kind | None = None) -> Failure | None:
     """The newest failure (of `kind`, or any) whose period still has no report, as {week, failed_at, error}."""
     rows = db.execute(
         "SELECT week, failed_at, error FROM report_failures "
         "WHERE week NOT IN (SELECT week FROM reports) ORDER BY failed_at DESC"
     ).fetchall()
     row = next((r for r in rows if _of_kind(r[0], kind)), None)
-    return dict(zip(("week", "failed_at", "error"), row, strict=True)) if row else None
+    return {"week": row[0], "failed_at": row[1], "error": row[2]} if row else None
 
 
-def list_reports(db: sqlite3.Connection, kind: str | None = None) -> list[dict[str, Any]]:
+def list_reports(db: sqlite3.Connection, kind: stats.Kind | None = None) -> list[ReportInfo]:
     """Stored reports (of `kind`, or all), newest period first. The `week` key holds the period id."""
     rows = db.execute("SELECT week, created_at, model FROM reports").fetchall()
-    out = [{"week": w, "created_at": c, "model": m} for w, c, m in rows if _of_kind(w, kind)]
+    out: list[ReportInfo] = [{"week": w, "created_at": c, "model": m} for w, c, m in rows if _of_kind(w, kind)]
     return sorted(out, key=lambda r: stats.bounds(r["week"])[1], reverse=True)
 
 
-def list_weeks(db: sqlite3.Connection) -> list[dict[str, Any]]:
+def list_weeks(db: sqlite3.Connection) -> list[ReportInfo]:
     return list_reports(db, "week")
 
 
@@ -191,9 +230,11 @@ def due(db: sqlite3.Connection, now: dt.datetime) -> list[str]:
     return [pid for pid in dict.fromkeys(candidates) if not exists(db, pid) and has_data(stats.summary(db, pid))]
 
 
-def get(db: sqlite3.Connection, week: str) -> dict[str, Any] | None:
+def get(db: sqlite3.Connection, week: str) -> Report | None:
     row = db.execute("SELECT week, created_at, model, markdown, stats FROM reports WHERE week = ?", (week,)).fetchone()
-    return dict(zip(("week", "created_at", "model", "markdown", "stats"), row, strict=True)) if row else None
+    if row is None:
+        return None
+    return {"week": row[0], "created_at": row[1], "model": row[2], "markdown": row[3], "stats": row[4]}
 
 
 def _api_key(provider: str, rcfg: dict[str, Any]) -> str | None:
@@ -373,8 +414,8 @@ def has_api_key(cfg: config.Config | None = None) -> bool:
     return any(_api_key(name, rcfg) for name in PROVIDERS)
 
 
-SCHEDULE_CADENCES = ("daily", "weekly", "monthly", "quarterly", "yearly")
-DEFAULT_SCHEDULE_CADENCE = "weekly"
+SCHEDULE_CADENCES: tuple[Cadence, ...] = ("daily", "weekly", "monthly", "quarterly", "yearly")
+DEFAULT_SCHEDULE_CADENCE: Cadence = "weekly"
 SCHEDULE_DESC = {
     "daily": "Daily at 00:00",
     "weekly": "Weekly · Mondays at 00:00",
@@ -389,10 +430,15 @@ SCHEDULE_WHEN = {
     "quarterly": "on the 1st of each quarter at 00:00",
     "yearly": "on 1 Jan at 00:00",
 }
-_CADENCE_TO_KIND = {"weekly": "week", "monthly": "month", "quarterly": "quarter", "yearly": "year"}
+_CADENCE_TO_KIND: dict[Cadence, stats.Kind] = {
+    "weekly": "week",
+    "monthly": "month",
+    "quarterly": "quarter",
+    "yearly": "year",
+}
 
 
-def _parse_cadence(val: object) -> str:
+def _parse_cadence(val: object) -> Cadence:
     """Parse a report schedule cadence (daily/weekly/monthly/quarterly/yearly)."""
     if isinstance(val, str):
         norm = val.strip().lower()
@@ -401,14 +447,14 @@ def _parse_cadence(val: object) -> str:
     raise ValueError(f"invalid report schedule: {val!r}; expected one of {', '.join(SCHEDULE_CADENCES)}")
 
 
-def schedule_interval_start(cadence: str, day: dt.date) -> dt.date:
+def schedule_interval_start(cadence: Cadence, day: dt.date) -> dt.date:
     """Local start date of the schedule interval containing `day`."""
     if cadence == "daily":
         return day
     return stats.bounds(stats.period_id(_CADENCE_TO_KIND[cadence], day))[1]
 
 
-def next_schedule_on_or_after(cadence: str, day: dt.date) -> dt.date:
+def next_schedule_on_or_after(cadence: Cadence, day: dt.date) -> dt.date:
     """Earliest local date on or after `day` when `cadence` runs."""
     if cadence == "daily":
         return day
@@ -416,8 +462,7 @@ def next_schedule_on_or_after(cadence: str, day: dt.date) -> dt.date:
     return start if start == day else end
 
 
-def effective_schedule(db: sqlite3.Connection) -> dict[str, Any]:
-    """Return {'enabled': bool, 'cadence': str, 'last_run_date': str | None}."""
+def effective_schedule(db: sqlite3.Connection) -> Schedule:
     row = db.execute("SELECT enabled, cadence, last_run_date FROM report_schedule WHERE id = 1").fetchone()
     enabled_val, cadence_val, last_run = row if row else (None, None, None)
     enabled = True if enabled_val is None else bool(enabled_val)
@@ -454,7 +499,7 @@ def maybe_run_scheduled(
     now: dt.datetime | None = None,
     notify: Callable[[str, str], None] | None = None,
     http: httpx.Client | None = None,
-) -> dict[str, Any] | None:
+) -> Run | None:
     """Run due reports at most once per scheduled interval, starting at 00:00 local time.
 
     Silently skips when reports are disabled, scheduling is off, or no LLM API key is set.
@@ -502,7 +547,7 @@ def run_period(
     provider: str | None = None,
     base_url: str | None = None,
     http: httpx.Client | None = None,
-) -> dict[str, Any]:
+) -> RunResult:
     """Generate period `pid`, enforcing the data gate and preserving existing reports on failure."""
     stats.kind_of(pid)
     had_existing = exists(db, pid)
@@ -533,7 +578,7 @@ def run_due(
     provider: str | None = None,
     base_url: str | None = None,
     http: httpx.Client | None = None,
-) -> dict[str, Any]:
+) -> Run:
     """Generate all due periods."""
     resolve_provider(provider, model, base_url)
     now = now or _now()
