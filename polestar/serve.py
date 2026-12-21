@@ -4,6 +4,7 @@ Writes the OIDC settings (`AUTH_*` env vars or `[auth]` in config.toml) to a pri
 secrets file, runs `streamlit run app.py --secrets.files=<that file>`, and deletes the file on exit. Passing
 the file explicitly also stops Streamlit from picking up any stray `.streamlit/secrets.toml`."""
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -54,10 +55,8 @@ def run(argv: Sequence[str] | None = None, app_path: str | Path | None = None) -
                 signal.signal(sig, handler)
         return proc.returncode
     finally:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(secrets_path)
-        except OSError:
-            pass
 
 
 def main() -> Never:

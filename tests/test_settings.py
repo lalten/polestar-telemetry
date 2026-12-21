@@ -239,9 +239,8 @@ def test_client_sync_config_and_unconfigured_loop(
     assert not c.configured
 
     # Once mode fails loudly when unconfigured
-    with collect.connect(db_path) as db:
-        with pytest.raises(ValueError, match="missing Polestar API credentials"):
-            collect.run(c, db, once=True)
+    with collect.connect(db_path) as db, pytest.raises(ValueError, match="missing Polestar API credentials"):
+        collect.run(c, db, once=True)
 
     # sync_config enables client and clears caches on change
     assert c.sync_config(
@@ -284,7 +283,6 @@ def test_client_sync_config_and_unconfigured_loop(
     # Loop sleeps cleanly while unconfigured without hitting API
     monkeypatch.setattr(collect.time, "sleep", lambda _: (_ for _ in ()).throw(StopIteration))
     c_empty = client_mod.PolestarClient(http=http, allow_unconfigured=True)
-    with collect.connect(db_path) as db:
-        with pytest.raises(StopIteration):
-            collect.run(c_empty, db, once=False)
+    with collect.connect(db_path) as db, pytest.raises(StopIteration):
+        collect.run(c_empty, db, once=False)
     assert "waiting for credentials" in capsys.readouterr().out

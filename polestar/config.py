@@ -355,9 +355,9 @@ def next_cheaper_start(loc: Pricing, local_dt: dt.datetime) -> dt.datetime | Non
     for h, m in times:
         for add in (0, 1):
             cand = (local_dt + dt.timedelta(days=add)).replace(hour=h, minute=m, second=0, microsecond=0)
-            if local_dt < cand <= local_dt + dt.timedelta(hours=24) and price_at(loc, cand) < now_price:
-                if best is None or cand < best:
-                    best = cand
+            in_window = local_dt < cand <= local_dt + dt.timedelta(hours=24)
+            if in_window and price_at(loc, cand) < now_price and (best is None or cand < best):
+                best = cand
     return best
 
 
