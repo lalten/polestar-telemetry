@@ -1,4 +1,4 @@
-"""Streamlit dashboard over data/telemetry.db. Run: mise run app"""
+"""Streamlit dashboard over data/telemetry.db. Run: uv run python -m polestar.serve"""
 
 import json
 import math
@@ -1062,7 +1062,7 @@ if IS_ADMIN:
         db_users = [u for u in auth.list_users(udb) if u["email"] not in boot]
         st.subheader(
             "Allowed users",
-            help="Users allowed to sign in via OIDC. Entries marked Admin · config come from config.toml or ADMIN_EMAILS and cannot be edited here.",
+            help="Users allowed to sign in via OIDC. Entries marked Admin · config come from config.toml or AUTH_ADMINS and cannot be edited here.",
         )
         for b_email in boot:
             with st.container(border=True):
