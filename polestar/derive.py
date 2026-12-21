@@ -164,7 +164,6 @@ def avg_consumption(trips: pd.DataFrame) -> float:
 def trips(
     odometer: pd.DataFrame,
     battery: pd.DataFrame,
-    location: pd.DataFrame | None = None,
     availability: pd.DataFrame | None = None,
     battery_kwh: float | None = None,
 ) -> pd.DataFrame:

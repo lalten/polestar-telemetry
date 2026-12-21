@@ -26,7 +26,7 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["ANN", "ASYNC", "B", "BLE", "C4", "DTZ", "E4", "E7", "E9", "F", "I", "PIE", "PLE", "PLW", "RET", "RUF", "S", "UP"]
+select = ["ANN", "ARG", "ASYNC", "B", "BLE", "C4", "DTZ", "E4", "E7", "E9", "F", "I", "PIE", "PLE", "PLW", "RET", "RUF", "S", "UP"]
 ignore = [
     "ANN401",  # JSON and TOML payloads are Any
     "C408",  # dict(...) calls are fine
@@ -36,6 +36,7 @@ allowed-confusables = ["–"]  # ranges use en dashes
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [
+    "ARG",  # stubs mirror the signature they replace
     "DTZ001",  # naive wall-clock times are what tariffs and periods use
     "PLW0603",  # mock server state
     "S",  # asserts and fake secrets

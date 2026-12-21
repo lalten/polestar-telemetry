@@ -119,7 +119,7 @@ async def receive(request: Request) -> JSONResponse:
     return JSONResponse({"new": new})
 
 
-async def health(request: Request) -> JSONResponse:
+async def health(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
