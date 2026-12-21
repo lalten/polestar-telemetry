@@ -36,10 +36,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v7  # the ty hook runs in the project env
-        with:
-          enable-cache: true
-          cache-dependency-glob: uv.lock
       - uses: j178/prek-action@v3.1.2
 
   image:
