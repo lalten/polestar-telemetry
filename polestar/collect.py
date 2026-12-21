@@ -130,7 +130,9 @@ def store(
     """Insert a snapshot; returns True if it was new. `event_id` and `ts` default to the Polestar fields."""
     # without an event id, dedupe on the content: a time-based id would insert the same payload on every poll
     event_id = (
-        event_id or data.get("metaEventId") or hashlib.sha1(json.dumps(data, sort_keys=True).encode()).hexdigest()
+        event_id
+        or data.get("metaEventId")
+        or hashlib.sha1(json.dumps(data, sort_keys=True).encode(), usedforsecurity=False).hexdigest()
     )
     cur = db.execute(
         "INSERT OR IGNORE INTO snapshots VALUES (?,?,?,?,?,?)",
@@ -202,8 +204,8 @@ def collect_once(client: Client, db: sqlite3.Connection) -> dict[str, int]:
     target = config.load()["vin"]
     try:
         vins = [target] if target else client.vehicles()["data"]
-        for vin in vins:
-            vin = vin if isinstance(vin, str) else vin["vin"]
+        for v in vins:
+            vin = v if isinstance(v, str) else v["vin"]
             for domain in DOMAINS:
                 try:
                     data = client.telemetry(vin, domain)["data"]

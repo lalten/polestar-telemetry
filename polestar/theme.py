@@ -95,7 +95,7 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 def is_dark() -> bool:
     try:
         return st.context.theme.type == "dark"
-    except Exception:
+    except Exception:  # noqa: BLE001 - any failure just means light theme
         return False
 
 
