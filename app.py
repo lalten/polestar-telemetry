@@ -104,7 +104,12 @@ def load_all(path, tz, vin=None):
         v = config.resolve_vin(db, vin)
         data = {d: derive.load(db, d, vin=v) for d in DOMAINS}
         counts = (
-            dict(db.execute("SELECT domain, COUNT(*) FROM snapshots WHERE vin = ? GROUP BY 1", (v,)).fetchall())
+            {
+                d: (n, last)
+                for d, n, last in db.execute(
+                    "SELECT domain, COUNT(*), MAX(ts) FROM snapshots WHERE vin = ? GROUP BY 1", (v,)
+                )
+            }
             if v
             else {}
         )
@@ -981,24 +986,24 @@ with tab_air:
 
 # ---- data ----------------------------------------------------------------
 with tab_data:
-    rows = []
-    for d in DOMAINS:
-        df = data[d]
-        last = df["time"].iloc[-1] if not df.empty else None
-        rows.append({"domain": d, "snapshots": counts.get(d, 0), "last event": last})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    # API domains always; others (the Car Stats Viewer webhook's) once they have rows
+    all_domains = [*DOMAINS, *sorted(set(counts) - set(DOMAINS))]
+    df = pd.DataFrame(
+        [(d, *counts.get(d, (0, None))) for d in all_domains], columns=["domain", "snapshots", "last event"]
+    )
+    df["last event"] = pd.to_datetime(df["last event"], unit="s", utc=True).dt.tz_convert(LOCAL_TZ)
+    st.dataframe(df, hide_index=True, width="stretch")
     st.caption("Events are pushed only when a value changes, so quiet domains can be hours old.")
     domain = st.selectbox(
         "Latest raw payload",
-        DOMAINS,
+        all_domains,
         help="Most recent raw JSON snapshot stored for this telemetry domain (VIN removed).",
     )
-    if not data[domain].empty:
-        with closing(connect(DB_PATH)) as ddb:
-            raw = charging.latest_payload(ddb, domain)
-        if raw is not None:
-            raw.pop("vin", None)
-            st.json(raw)
+    with closing(connect(DB_PATH)) as ddb:
+        raw = charging.latest_payload(ddb, domain)
+    if raw is not None:
+        raw.pop("vin", None)
+        st.json(raw)
 
 # ---- users ---------------------------------------------------------------
 if IS_ADMIN:
