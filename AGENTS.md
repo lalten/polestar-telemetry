@@ -13,6 +13,7 @@ Start with the [README](README.md) or the [code map](docs/development.md#layout)
   when asked. Check `git diff --cached --name-only` for private paths before staging
   and committing. Use `git commit -s`, verify the `Signed-off-by` trailer, and prefer
   `-S` if a signing key is configured.
+- Annotate every function (ruff `ANN`); the `ty` prek hook must pass.
 - Keep changes small and match existing patterns. After edits to `polestar/` or
   `app.py`, run `uv run pytest -q` (includes a synthetic dashboard run).
   Tests use no network: mock HTTP with `httpx.MockTransport` and point `CONFIG_PATH`

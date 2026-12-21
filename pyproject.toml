@@ -16,6 +16,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "pandas-stubs>=3.1.2.261202",
     "pytest",
     "pytest-xdist>=3.9.0",
 ]
@@ -25,7 +26,17 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E9", "F", "I", "B", "UP"]
+select = ["E9", "F", "I", "B", "UP", "ANN"]
+ignore = ["ANN401"]  # JSON and TOML payloads are Any
+
+[tool.ty.analysis]
+allowed-unresolved-imports = ["playwright.**"]  # only installed in the e2e browser image
+
+[tool.ty.rules]
+deprecated = "ignore"  # pandas-stubs flags DataFrame.iterrows, which pandas itself has not deprecated
+
+[tool.ty.terminal]
+error-on-warning = true
 
 [tool.typos.files]
 extend-exclude = [
