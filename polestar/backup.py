@@ -7,6 +7,7 @@ Usage:
 """
 
 import argparse
+import contextlib
 import gzip
 import os
 import shutil
@@ -82,10 +83,8 @@ def backup_db(db_path: StrPath, dest_dir: StrPath, keep: int = 14, now: float | 
     finally:
         for p in (tmp_db, tmp_gz):
             if p is not None:
-                try:
+                with contextlib.suppress(OSError):
                     os.unlink(p)
-                except OSError:
-                    pass
 
     backups = _list_backups(dest)
     if keep > 0:
@@ -103,10 +102,8 @@ def backup_stdout(db_path: StrPath, out: BinaryIO | None = None) -> None:
         with open(tmp_db, "rb") as src, gzip.GzipFile(fileobj=target, mode="wb") as gz_out:
             shutil.copyfileobj(src, gz_out)
     finally:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp_db)
-        except OSError:
-            pass
 
 
 def main() -> None:

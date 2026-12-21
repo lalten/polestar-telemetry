@@ -218,7 +218,7 @@ def test_unconfigured_or_partial_oidc_writes_an_empty_private_file(
     assert auth.oidc_config() is None
     path = auth.write_streamlit_secrets(directory=oidc_env)
     try:
-        assert open(path).read() == ""
+        assert Path(path).read_text() == ""
         assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     finally:
         os.unlink(path)
@@ -236,7 +236,7 @@ def test_streamlit_secrets_from_toml_contain_only_the_oidc_table(
     path = auth.write_streamlit_secrets(directory=oidc_env)
     try:
         assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
-        parsed = tomllib.loads(open(path).read())
+        parsed = tomllib.loads(Path(path).read_text())
     finally:
         os.unlink(path)
     assert parsed == {
@@ -284,7 +284,7 @@ def test_serve_runs_streamlit_with_the_temp_secrets_and_cleans_up(
             path = next(a for a in cmd if a.startswith("--secrets.files=")).split("=", 1)[1]
             seen["path"] = path
             seen["mode"] = stat.S_IMODE(os.stat(path).st_mode)
-            seen["content"] = open(path).read()
+            seen["content"] = Path(path).read_text()
 
         def poll(self) -> int:
             return self.returncode
