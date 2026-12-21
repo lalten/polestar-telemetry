@@ -16,7 +16,7 @@ font = "Inter"   # free stand-in for Polestar's Unica77 (licensed): swap the fil
 
 [[theme.fontFaces]]
 family = "Inter"
-url = "app/static/inter-latin-wght-normal.woff2"
+url = "app/static/InterVariable.woff2"
 weight = "100 900"
 style = "normal"
 
