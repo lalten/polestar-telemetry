@@ -1,6 +1,9 @@
 import asyncio
 import base64
 import json
+import sqlite3
+from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -12,7 +15,7 @@ VIN = "TESTVIN0123456789"
 T0 = 1_700_000_000_000  # epoch ms
 
 
-def body(**extra):
+def body(**extra: Any) -> dict[str, Any]:
     """A synthetic API 2.1 body as Car Stats Viewer sends it (no real values)."""
     return {
         "apiVersion": "2.1",
@@ -38,11 +41,11 @@ SESSION = {"charging_session_id": 3, "start_epoch_time": T0, "end_epoch_time": T
 
 
 @pytest.fixture
-def db(tmp_path):
+def db(tmp_path: Path) -> sqlite3.Connection:
     return connect(str(tmp_path / "t.db"))
 
 
-def test_ingest_splits_dedupes_and_drops_abrp_secrets(db):
+def test_ingest_splits_dedupes_and_drops_abrp_secrets(db: sqlite3.Connection) -> None:
     b = body(drivingPoints=POINTS, chargingSessions=[SESSION], abrpPackage='{"token": "x", "api_key": "y"}')
     assert webhook.ingest(db, VIN, b) == {webhook.LIVE: 1, webhook.POINT: 2, webhook.CHARGE: 1}
     live, ts = db.execute("SELECT payload, ts FROM snapshots WHERE domain = ?", (webhook.LIVE,)).fetchone()
@@ -66,13 +69,13 @@ def test_ingest_splits_dedupes_and_drops_abrp_secrets(db):
         body(chargingSessions=[{"start_epoch_time": True}]),
     ],
 )
-def test_malformed_bodies_store_nothing(db, bad):
+def test_malformed_bodies_store_nothing(db: sqlite3.Connection, bad: object) -> None:
     with pytest.raises(ValueError):
         webhook.ingest(db, VIN, bad)
     assert db.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 0
 
 
-def test_http_auth_and_status_codes(tmp_path, monkeypatch):
+def test_http_auth_and_status_codes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for key in ("CARSTATSVIEWER_USERNAME", "CARSTATSVIEWER_PASSWORD", "POLESTAR_VIN", "DB_PATH"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
@@ -80,7 +83,7 @@ def test_http_auth_and_status_codes(tmp_path, monkeypatch):
     good = {"Authorization": "Basic " + base64.b64encode(b"car:s3cret").decode()}
     wrong = {"Authorization": "Basic " + base64.b64encode(b"car:nope").decode()}
 
-    async def run():  # in-process ASGI calls, no sockets
+    async def run() -> None:  # in-process ASGI calls, no sockets
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=webhook.app), base_url="http://t") as c:
             assert (await c.get("/health")).status_code == 200
             assert (await c.post("/", json=body(), headers=good)).status_code == 503  # unconfigured
@@ -89,7 +92,7 @@ def test_http_auth_and_status_codes(tmp_path, monkeypatch):
             monkeypatch.setenv("CARSTATSVIEWER_PASSWORD", "s3cret")
             assert (await c.post("/", json=body())).status_code == 401
             assert (await c.post("/", json=body(), headers=wrong)).status_code == 401
-            assert (await c.post("/", json=body(), headers={"Authorization": b"Basic \xe9"})).status_code == 401
+            assert (await c.post("/", json=body(), headers={b"Authorization": b"Basic \xe9"})).status_code == 401
             assert (await c.post("/", content=b"{", headers=good)).status_code == 400
             assert (await c.post("/", json=body(), headers=good)).status_code == 503  # no VIN yet
 

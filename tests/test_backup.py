@@ -6,6 +6,9 @@ import os
 import sqlite3
 import stat
 import time
+from pathlib import Path
+
+import pytest
 
 from polestar import backup
 from polestar.collect import connect, store
@@ -13,14 +16,14 @@ from polestar.collect import connect, store
 VIN = "TESTVIN0123456789"
 
 
-def make_db(path):
+def make_db(path: str | Path) -> sqlite3.Connection:
     db = connect(str(path))
     store(db, VIN, "battery", {"timestamp": {"seconds": 1000}, "metaEventId": "e1", "batteryChargeLevelPercentage": 72})
     db.commit()
     return db
 
 
-def read_gzip_sqlite_count(gz_bytes, tmp_path):
+def read_gzip_sqlite_count(gz_bytes: bytes, tmp_path: Path) -> int:
     restored = tmp_path / "restored.db"
     restored.write_bytes(gzip.decompress(gz_bytes))
     conn = sqlite3.connect(str(restored))
@@ -30,7 +33,7 @@ def read_gzip_sqlite_count(gz_bytes, tmp_path):
         conn.close()
 
 
-def test_backup_db_creates_valid_private_gzip_and_handles_spaces(tmp_path):
+def test_backup_db_creates_valid_private_gzip_and_handles_spaces(tmp_path: Path) -> None:
     db_path = tmp_path / "telemetry.db"
     db = make_db(db_path)  # keep live WAL connection open
     try:
@@ -46,7 +49,7 @@ def test_backup_db_creates_valid_private_gzip_and_handles_spaces(tmp_path):
         db.close()
 
 
-def test_backup_db_prunes_oldest_copies_to_keep(tmp_path):
+def test_backup_db_prunes_oldest_copies_to_keep(tmp_path: Path) -> None:
     db_path = tmp_path / "telemetry.db"
     make_db(db_path).close()
     dest = tmp_path / "backups"
@@ -64,7 +67,7 @@ def test_backup_db_prunes_oldest_copies_to_keep(tmp_path):
     assert "telemetry-20200103-0000.db.gz" in names
 
 
-def test_backup_db_collision_adds_seconds_suffix(tmp_path):
+def test_backup_db_collision_adds_seconds_suffix(tmp_path: Path) -> None:
     db_path = tmp_path / "telemetry.db"
     make_db(db_path).close()
     dest = tmp_path / "backups"
@@ -73,7 +76,7 @@ def test_backup_db_collision_adds_seconds_suffix(tmp_path):
     assert out1 != out2 and kept == 2 and out2.exists()
 
 
-def test_backup_stdout_streams_valid_gzip_and_cleans_temp(tmp_path, monkeypatch):
+def test_backup_stdout_streams_valid_gzip_and_cleans_temp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db_path = tmp_path / "telemetry.db"
     db = make_db(db_path)
     tmp_dir = tmp_path / "tmp"
@@ -88,7 +91,7 @@ def test_backup_stdout_streams_valid_gzip_and_cleans_temp(tmp_path, monkeypatch)
         db.close()
 
 
-def test_is_due(tmp_path):
+def test_is_due(tmp_path: Path) -> None:
     dest = tmp_path / "backups"
     assert backup.is_due(dest, interval_hours=24, now=10_000) is True
     dest.mkdir()
@@ -102,7 +105,7 @@ def test_is_due(tmp_path):
     assert backup.is_due(dest, interval_hours=1, now=now) is True
 
 
-def test_backup_main_uses_toml_and_env_precedence(tmp_path, monkeypatch):
+def test_backup_main_uses_toml_and_env_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from polestar import collect
 
     db_path = tmp_path / "telemetry.db"

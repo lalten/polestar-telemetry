@@ -1,4 +1,5 @@
 import sqlite3
+from pathlib import Path
 
 import httpx
 import pytest
@@ -8,7 +9,7 @@ from polestar import collect, config, settings
 
 
 @pytest.fixture
-def env_setup(tmp_path, monkeypatch):
+def env_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
     cfg_path = tmp_path / "config.toml"
     db_path = str(tmp_path / "telemetry.db")
     monkeypatch.setenv("CONFIG_PATH", str(cfg_path))
@@ -38,7 +39,9 @@ def env_setup(tmp_path, monkeypatch):
     return cfg_path, db_path
 
 
-def test_precedence_ui_beats_env_beats_toml_beats_default(env_setup, monkeypatch):
+def test_precedence_ui_beats_env_beats_toml_beats_default(
+    env_setup: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     cfg_path, db_path = env_setup
     cfg_path.write_text('timezone = "Europe/Berlin"\nbattery_kwh = 75.0\n[poll]\ninterval = 200\n')
     monkeypatch.setenv("BATTERY_KWH", "80.0")
@@ -93,7 +96,7 @@ def test_precedence_ui_beats_env_beats_toml_beats_default(env_setup, monkeypatch
     assert after["vin"] == "YSMYKEAE1PB000001"
 
 
-def test_missing_db_or_missing_table_returns_empty(tmp_path):
+def test_missing_db_or_missing_table_returns_empty(tmp_path: Path) -> None:
     assert settings.load_overrides_from_path(str(tmp_path / "nope.db")) == {}
     legacy_db = tmp_path / "legacy.db"
     with sqlite3.connect(legacy_db) as db:
@@ -101,7 +104,7 @@ def test_missing_db_or_missing_table_returns_empty(tmp_path):
     assert settings.load_overrides_from_path(str(legacy_db)) == {}
 
 
-def test_null_override_clears_env_value(env_setup, monkeypatch):
+def test_null_override_clears_env_value(env_setup: tuple[Path, str], monkeypatch: pytest.MonkeyPatch) -> None:
     _, db_path = env_setup
     monkeypatch.setenv("CO2_G_PER_KWH", "120")
     monkeypatch.setenv("PRICING_DEFAULT_PRICE_PER_KWH", "0.40")
@@ -112,7 +115,7 @@ def test_null_override_clears_env_value(env_setup, monkeypatch):
     assert eff["default_price"] is None
 
 
-def test_rejects_bootstrap_and_unknown_keys(env_setup):
+def test_rejects_bootstrap_and_unknown_keys(env_setup: tuple[Path, str]) -> None:
     _, db_path = env_setup
     with collect.connect(db_path) as db:
         for bad_key in ("db_path", "backup.dir", "auth.admins", "auth.client_secret", "nope"):
@@ -122,7 +125,7 @@ def test_rejects_bootstrap_and_unknown_keys(env_setup):
                 settings.clear_setting(db, bad_key)
 
 
-def test_validation_rules(env_setup):
+def test_validation_rules(env_setup: tuple[Path, str]) -> None:
     _, db_path = env_setup
     with collect.connect(db_path) as db:
         with pytest.raises(ValueError):
@@ -202,7 +205,7 @@ def test_validation_rules(env_setup):
             )
 
 
-def test_set_many_is_atomic(env_setup):
+def test_set_many_is_atomic(env_setup: tuple[Path, str]) -> None:
     _, db_path = env_setup
     with collect.connect(db_path) as db:
         with pytest.raises(ValueError):
@@ -210,7 +213,7 @@ def test_set_many_is_atomic(env_setup):
         assert settings.load_overrides(db) == {}
 
 
-def test_is_secret():
+def test_is_secret() -> None:
     assert settings.is_secret("polestar.secret") is True
     assert settings.is_secret("report.openai_api_key") is True
     assert settings.is_secret("alerts.notify_url") is True
@@ -219,11 +222,13 @@ def test_is_secret():
     assert settings.is_secret("polestar.m2m_endpoint") is False
 
 
-def test_client_sync_config_and_unconfigured_loop(env_setup, monkeypatch, capsys):
+def test_client_sync_config_and_unconfigured_loop(
+    env_setup: tuple[Path, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     _, db_path = env_setup
     calls = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         if request.url.path.endswith("/token"):
             return httpx.Response(200, json={"accessToken": f"tok{len(calls)}", "expiresIn": 3600})

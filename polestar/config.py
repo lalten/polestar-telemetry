@@ -4,10 +4,14 @@ import datetime as dt
 import json
 import math
 import os
+import sqlite3
 import sys
 import tomllib
+from typing import Any
 
 from . import settings
+
+Config = dict[str, Any]  # the nested settings dict built by load_base
 
 DEFAULT_PATH = "config.toml"
 DEFAULT_DB_PATH = "data/telemetry.db"
@@ -53,37 +57,37 @@ AIR_DEFAULTS = {
 }  # PM2.5 limits (assumed ug/m3), after the WHO 2021 annual and 24-hour guidelines
 
 
-def _clean_str(value):
+def _clean_str(value: object) -> str | None:
     if value is None:
         return None
     return str(value).strip() or None
 
 
-def _env_str(name, default=None):
+def _env_str(name: str, default: object = None) -> str | None:
     v = os.environ.get(name, "").strip()
     return v or _clean_str(default)
 
 
-def _env_int(name, default):
+def _env_int(name: str, default: Any) -> int:
     v = _env_str(name)
     return int(v) if v is not None else int(default)
 
 
-def _env_float(name, default):
+def _env_float(name: str, default: Any) -> float | None:
     v = _env_str(name)
     if v is not None:
         return float(v)
     return float(default) if default is not None else None
 
 
-def _env_num(name, default):
+def _env_num(name: str, default: Any) -> float:
     v = _env_str(name)
     if v is None:
         return default
     return float(v) if "." in v else int(v)
 
 
-def _env_bool(name, default):
+def _env_bool(name: str, default: Any) -> bool:
     v = _env_str(name)
     if v is None:
         return default
@@ -95,7 +99,7 @@ def _env_bool(name, default):
     raise ValueError(f"invalid boolean for {name}: {v!r}")
 
 
-def _env_locations(name, default):
+def _env_locations(name: str, default: Any) -> list[dict[str, Any]]:
     v = _env_str(name)
     if v is not None:
         try:
@@ -109,7 +113,7 @@ def _env_locations(name, default):
     return [{"radius_m": DEFAULT_RADIUS_M, **loc} for loc in locs]
 
 
-def _normalize_emails(values):
+def _normalize_emails(values: Any) -> list[str]:
     if isinstance(values, str):
         values = values.split(",")
     out = []
@@ -122,14 +126,14 @@ def _normalize_emails(values):
     return out
 
 
-def _env_emails(name, default):
+def _env_emails(name: str, default: Any) -> list[str]:
     v = _env_str(name)
     if v is not None:
         return _normalize_emails(v.split(","))
     return _normalize_emails(default)
 
 
-def load_base(path=None):
+def load_base(path: str | os.PathLike[str] | None = None) -> Config:
     """Load configuration from env vars, config.toml, and built-in defaults (ignoring UI overrides)."""
     path = path or os.environ.get("CONFIG_PATH", DEFAULT_PATH)
     try:
@@ -215,7 +219,7 @@ def load_base(path=None):
     }
 
 
-def apply_overrides(cfg, overrides):
+def apply_overrides(cfg: Config, overrides: dict[str, Any]) -> Config:
     """Apply SQLite UI setting overrides onto a base config dict (UI > env > config.toml > default)."""
     if not overrides:
         return cfg
@@ -260,7 +264,7 @@ def apply_overrides(cfg, overrides):
     return cfg
 
 
-def load(path=None, db_path=None):
+def load(path: str | os.PathLike[str] | None = None, db_path: str | os.PathLike[str] | None = None) -> Config:
     """Load effective configuration (UI overrides in SQLite > env > config.toml > defaults)."""
     cfg = load_base(path=path)
     collect_mod = sys.modules.get("polestar.collect")
@@ -269,7 +273,7 @@ def load(path=None, db_path=None):
     return apply_overrides(cfg, overrides)
 
 
-def resolve_vin(db, vin=None):
+def resolve_vin(db: sqlite3.Connection, vin: str | None = None) -> str | None:
     """Explicit vin, else configured vin (`POLESTAR_VIN` / `[polestar] vin`), else the first VIN in `snapshots`."""
     v = vin or load()["vin"]
     if v:
@@ -278,13 +282,13 @@ def resolve_vin(db, vin=None):
     return row[0] if row else None
 
 
-def _distance_m(lat1, lon1, lat2, lon2):
+def _distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     p1, p2 = math.radians(lat1), math.radians(lat2)
     a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
     return 6371000 * 2 * math.asin(math.sqrt(a))
 
 
-def match(cfg, lat, lon):
+def match(cfg: Config, lat: float | None, lon: float | None) -> dict[str, Any] | None:
     """The nearest configured location whose radius contains the point, else None."""
     if lat is None or lon is None or lat != lat or lon != lon:
         return None
@@ -296,13 +300,13 @@ def match(cfg, lat, lon):
     return best[1] if best else None
 
 
-def match_location(cfg, lat, lon):
+def match_location(cfg: Config, lat: float | None, lon: float | None) -> tuple[str | None, float | None]:
     """(name, price per kWh) of the matched location, else (None, default price). Price None = unknown."""
     loc = match(cfg, lat, lon)
     return (loc["name"], loc["price_per_kwh"]) if loc else (None, cfg["default_price"])
 
 
-def _minutes(hhmm):
+def _minutes(hhmm: str) -> int:
     h, m = hhmm.split(":")
     return int(h) * 60 + int(m)
 
@@ -310,13 +314,13 @@ def _minutes(hhmm):
 WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 
 
-def _applies(tariff, local_dt):
+def _applies(tariff: dict[str, Any], local_dt: dt.datetime) -> bool:
     """A tariff with `days = ["sat", "sun"]` only applies on those weekdays (of the instant's local date)."""
     days = tariff.get("days")
     return not days or local_dt.weekday() in {WEEKDAYS[d.lower()[:3]] for d in days}
 
 
-def price_at(loc, local_dt):
+def price_at(loc: dict[str, Any], local_dt: dt.datetime) -> float:
     """Price per kWh at a local datetime: the first matching [[location.tariff]], else the base price.
 
     A window like from = "23:00", to = "07:00" crosses midnight; from = to means the whole day."""
@@ -328,7 +332,7 @@ def price_at(loc, local_dt):
     return loc["price_per_kwh"]
 
 
-def cheapest_price(loc, local_dt=None):
+def cheapest_price(loc: dict[str, Any], local_dt: dt.datetime | None = None) -> float:
     """Lowest price per kWh on offer: the base price or any tariff.
 
     With `local_dt`, only tariffs that apply on that weekday count, so a weekend-only rate is not offered
@@ -339,7 +343,7 @@ def cheapest_price(loc, local_dt=None):
     return min(prices)
 
 
-def next_cheaper_start(loc, local_dt):
+def next_cheaper_start(loc: dict[str, Any], local_dt: dt.datetime) -> dt.datetime | None:
     """Start (local datetime) of a cheaper rate beginning within the next 24 hours, or None."""
     now_price = price_at(loc, local_dt)
     best = None
@@ -354,7 +358,7 @@ def next_cheaper_start(loc, local_dt):
     return best
 
 
-def service_status(cfg, days, km):
+def service_status(cfg: Config, days: float | None, km: float | None) -> str:
     """'ok' | 'soon' (within the warn thresholds) | 'overdue', for whichever limit is closest."""
     if (days is not None and days <= 0) or (km is not None and km <= 0):
         return "overdue"
@@ -364,7 +368,7 @@ def service_status(cfg, days, km):
     return "ok"
 
 
-def air_status(cfg, pm25):
+def air_status(cfg: Config, pm25: float | None) -> str | None:
     """'good' | 'moderate' | 'high' for a PM2.5 reading against the [air] limits; None without a reading."""
     if pm25 is None or pm25 != pm25:
         return None

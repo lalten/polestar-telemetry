@@ -2,13 +2,15 @@
 
 All of these are estimates from sparse, event-driven snapshots."""
 
+from datetime import tzinfo
+
 import pandas as pd
 
 DRIVING_MODES = {"USAGE_MODE_DRIVING", "USAGE_MODE_ACTIVE", "USAGE_MODE_ENGINE_ON"}
 MAX_DRIVING_HOURS = 12  # longer driving spans usually mean a missed stop event / telemetry gap
 
 
-def availability_states(availability):
+def availability_states(availability: pd.DataFrame | None) -> pd.DataFrame:
     """Classify each availability snapshot as Driving, Parked, or Unknown, sorted by time.
 
     Explicit `usageMode` takes precedence over `availabilityStatus` (cars can report
@@ -32,7 +34,7 @@ def availability_states(availability):
     return pd.DataFrame({"time": a["time"].to_numpy(), "state": states})
 
 
-def real_range(trips, min_soc_drop=2):
+def real_range(trips: pd.DataFrame, min_soc_drop: float = 2) -> dict[str, float] | None:
     """Measured range: km driven per % of SoC, extrapolated to 100 %. None if no usable trips."""
     if trips.empty:
         return None
@@ -46,7 +48,7 @@ def real_range(trips, min_soc_drop=2):
     return {"km_per_pct": km_per_pct, "range_100_km": km_per_pct * 100, "trips": len(t)}
 
 
-def capacity_trend(sessions, min_delta=10):
+def capacity_trend(sessions: pd.DataFrame, min_delta: float = 10) -> pd.DataFrame:
     """Energy drawn per charge session scaled to 100 % SoC (kWh), for sessions that added >= min_delta %.
 
     Measured at the charger side, so it includes charging losses and overestimates usable capacity."""
@@ -60,13 +62,15 @@ def capacity_trend(sessions, min_delta=10):
     return s[cols].reset_index(drop=True)
 
 
-def monthly(sessions, trips, g_per_kwh=None, tz=None):
+def monthly(
+    sessions: pd.DataFrame, trips: pd.DataFrame, g_per_kwh: float | None = None, tz: tzinfo | str | None = None
+) -> pd.DataFrame:
     """Per month: km, kWh charged, cost, sessions, cost per 100 km (and CO2 if a grid factor is given)."""
     cols = ["month", "km", "kwh", "cost", "sessions", "cost_per_100km"]
     if g_per_kwh is not None:
         cols += ["co2_kg", "co2_g_per_km"]
 
-    def month(times):
+    def month(times: pd.Series) -> pd.Series:
         t = times.dt.tz_convert(tz) if tz else times
         return t.dt.strftime("%Y-%m")
 
@@ -90,7 +94,7 @@ def monthly(sessions, trips, g_per_kwh=None, tz=None):
     return out[cols]
 
 
-def state_segments(availability, sessions, now):
+def state_segments(availability: pd.DataFrame | None, sessions: pd.DataFrame, now: pd.Timestamp) -> pd.DataFrame:
     """Time spans of Driving / Parked (from availability events) and Charging (from sessions).
 
     Unknown/inconclusive rows end any preceding Driving or Parked span without emitting a state.
@@ -123,7 +127,7 @@ def state_segments(availability, sessions, now):
     return out[~too_long].reset_index(drop=True)
 
 
-def activity_grid(segments, tz):
+def activity_grid(segments: pd.DataFrame, tz: tzinfo | str) -> pd.DataFrame:
     """Minutes of Driving and Charging per local date and hour.
 
     Columns: date, hour, state, minutes, span_minutes, span_start, span_end.

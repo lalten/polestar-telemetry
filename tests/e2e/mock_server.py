@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from joserfc import jwt
@@ -82,10 +83,10 @@ STEP_DATA = {
 
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *_args):
+    def log_message(self, format: str, *args: object) -> None:
         return
 
-    def _send(self, status, body, ctype="application/json"):
+    def _send(self, status: int, body: Any, ctype: str = "application/json") -> None:
         raw = (json.dumps(body) if ctype == "application/json" else body).encode()
         self.send_response(status)
         self.send_header("Content-Type", ctype)
@@ -93,14 +94,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _record(self, method, path, body=""):
+    def _record(self, method: str, path: str, body: str = "") -> None:
         with LOCK:
             REQUESTS.append({"method": method, "path": path, "body": body})
 
-    def _authed(self):
+    def _authed(self) -> bool:
         return self.headers.get("Authorization") == f"Bearer {TOKEN}"
 
-    def do_GET(self):  # noqa: N802
+    def do_GET(self) -> None:  # noqa: N802
         global STEP
         parsed = urlsplit(self.path)
         path = parsed.path
@@ -170,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         self._send(404, {"error": "unknown endpoint"})
 
-    def do_POST(self):  # noqa: N802
+    def do_POST(self) -> None:  # noqa: N802
         global FAIL_API, OIDC_USER
         path = self.path.split("?", 1)[0]
         length = int(self.headers.get("Content-Length") or 0)

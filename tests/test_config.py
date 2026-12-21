@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -50,12 +51,12 @@ ALL_ENV_VARS = (
 
 
 @pytest.fixture(autouse=True)
-def clean_env(monkeypatch):
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in ALL_ENV_VARS:
         monkeypatch.delenv(key, raising=False)
 
 
-def test_defaults_without_file(tmp_path):
+def test_defaults_without_file(tmp_path: Path) -> None:
     cfg = config.load(tmp_path / "missing.toml")
     assert cfg == {
         "db_path": "data/telemetry.db",
@@ -103,7 +104,7 @@ def test_defaults_without_file(tmp_path):
     assert isinstance(cfg["battery_kwh"], float)
 
 
-def test_load_and_nearest_match(tmp_path):
+def test_load_and_nearest_match(tmp_path: Path) -> None:
     p = tmp_path / "c.toml"
     p.write_text("""
 [poll]
@@ -120,7 +121,7 @@ price_per_kwh = 0.1
     assert config.match_location(cfg, 50.01, 3.0) == (None, None)  # ~1.1 km
 
 
-def test_service_status(tmp_path):
+def test_service_status(tmp_path: Path) -> None:
     cfg = config.load(tmp_path / "missing.toml")
     assert config.service_status(cfg, 507, 23803) == "ok"
     assert config.service_status(cfg, 20, 23803) == "soon"
@@ -128,7 +129,7 @@ def test_service_status(tmp_path):
     assert config.service_status(cfg, 0, 5000) == "overdue"
 
 
-def test_air_status_uses_the_configured_limits(tmp_path):
+def test_air_status_uses_the_configured_limits(tmp_path: Path) -> None:
     cfg = config.load(str(tmp_path / "none.toml"))
     assert [config.air_status(cfg, v) for v in (0, 5, 6, 15, 16, None, float("nan"))] == [
         "good",
@@ -143,7 +144,9 @@ def test_air_status_uses_the_configured_limits(tmp_path):
     assert config.air_status(config.load(str(tmp_path / "c.toml")), 8) == "good"
 
 
-def test_toml_overrides_defaults_and_env_overrides_toml_for_every_setting(tmp_path, monkeypatch):
+def test_toml_overrides_defaults_and_env_overrides_toml_for_every_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     p = tmp_path / "full.toml"
     p.write_text("""
 db_path = "custom/from-toml.db"
@@ -366,7 +369,7 @@ price_per_kwh = 0.15
     assert cfg["locations"] == [{"radius_m": 150, **env_locs[0]}]
 
 
-def test_timezone_precedence_and_tz_colon_prefix(tmp_path, monkeypatch):
+def test_timezone_precedence_and_tz_colon_prefix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     p = tmp_path / "c.toml"
     p.write_text('timezone = "Europe/Stockholm"\n')
     monkeypatch.setenv("TZ", ":UTC")
@@ -378,7 +381,7 @@ def test_timezone_precedence_and_tz_colon_prefix(tmp_path, monkeypatch):
     assert config.load(p)["timezone"] == "America/New_York"
 
 
-def test_empty_env_vars_and_empty_toml_strings_fall_back(tmp_path, monkeypatch):
+def test_empty_env_vars_and_empty_toml_strings_fall_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     p = tmp_path / "c.toml"
     p.write_text("""
 [polestar]
@@ -414,7 +417,7 @@ client_secret = ""
     assert cfg["auth"]["client_secret"] is None
 
 
-def test_falsy_values_override_toml_and_defaults(tmp_path, monkeypatch):
+def test_falsy_values_override_toml_and_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     p = tmp_path / "c.toml"
     p.write_text("""
 battery_kwh = 80
@@ -445,7 +448,7 @@ price_per_kwh = 0.1
     assert cfg["locations"] == []
 
 
-def test_locations_env_validation(tmp_path, monkeypatch):
+def test_locations_env_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LOCATIONS", "{bad json")
     with pytest.raises(ValueError, match="invalid JSON for LOCATIONS"):
         config.load(tmp_path / "missing.toml")
@@ -456,7 +459,7 @@ def test_locations_env_validation(tmp_path, monkeypatch):
             config.load(tmp_path / "missing.toml")
 
 
-def test_report_enabled_bool_parsing_and_validation(tmp_path, monkeypatch):
+def test_report_enabled_bool_parsing_and_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REPORT_ENABLED", "true")
     assert config.load(tmp_path / "missing.toml")["report"]["enabled"] is True
 
@@ -468,7 +471,7 @@ def test_report_enabled_bool_parsing_and_validation(tmp_path, monkeypatch):
         config.load(tmp_path / "missing.toml")
 
 
-def test_auth_admins_parsing_and_env_override(tmp_path, monkeypatch):
+def test_auth_admins_parsing_and_env_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     p = tmp_path / "c.toml"
     p.write_text('[auth]\nadmins = [" Alice@Example.com ", "bob@example.com", "alice@example.com", ""]\n')
     assert config.load(p)["auth"]["admins"] == ["alice@example.com", "bob@example.com"]

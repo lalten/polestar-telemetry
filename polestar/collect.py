@@ -9,18 +9,19 @@ import sqlite3
 import threading
 import time
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 
 from . import backup, config, freshness
-from .client import DOMAINS, PolestarClient, parse_retry_after
+from .client import DOMAINS, Client, PolestarClient, parse_retry_after
 from .derive import CHARGING_STATES
 
-DB_PATH = None  # optional override (primarily for tests); normally resolved via config.load()["db_path"]
+DB_PATH: str | None = None  # optional override (primarily for tests); normally resolved via config.load()["db_path"]
 MAX_BACKOFF = 3600  # 1 hour cap for exponential backoff across 429 poll cycles
 
 
-def db_path(cfg=None):
+def db_path(cfg: config.Config | None = None) -> str:
     if DB_PATH is not None:
         return DB_PATH
     return (cfg if cfg is not None else config.load())["db_path"]
@@ -97,7 +98,7 @@ CREATE TABLE IF NOT EXISTS settings (
 """
 
 
-def connect(path=None):
+def connect(path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
     path = db_path() if path is None else path
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     db = sqlite3.connect(path, timeout=30)
@@ -111,14 +112,21 @@ def connect(path=None):
     return db
 
 
-def event_ts(data):
+def event_ts(data: dict[str, Any]) -> float:
     t = data.get("timestamp") or {}
     if "seconds" in t:
         return int(t["seconds"]) + t.get("nanos", 0) / 1e9
     return time.time()
 
 
-def store(db, vin, domain, data, event_id=None, ts=None):
+def store(
+    db: sqlite3.Connection,
+    vin: str,
+    domain: str,
+    data: dict[str, Any],
+    event_id: str | None = None,
+    ts: float | None = None,
+) -> bool:
     """Insert a snapshot; returns True if it was new. `event_id` and `ts` default to the Polestar fields."""
     # without an event id, dedupe on the content: a time-based id would insert the same payload on every poll
     event_id = (
@@ -131,7 +139,7 @@ def store(db, vin, domain, data, event_id=None, ts=None):
     return cur.rowcount == 1
 
 
-def _safe_path(request):
+def _safe_path(request: httpx.Request | None) -> str:
     """URL path with any VIN segment after /vehicles/ redacted."""
     path = request.url.path if request is not None else ""
     parts = path.split("/")
@@ -141,7 +149,7 @@ def _safe_path(request):
     return "/".join(parts)
 
 
-def _http_error_detail(response, redact=None):
+def _http_error_detail(response: httpx.Response, redact: str | None = None) -> str:
     """Extract a short, safe error summary from a JSON API error response (OAuth2 or M2M)."""
     try:
         body = response.json()
@@ -164,7 +172,7 @@ def _http_error_detail(response, redact=None):
     return text[:200]
 
 
-def _format_error(exc):
+def _format_error(exc: Exception) -> str:
     """Concise, secret-free error description for collector logs."""
     if isinstance(exc, httpx.HTTPStatusError):
         req = exc.request
@@ -180,13 +188,13 @@ def _format_error(exc):
     return f"{type(exc).__name__}: {msg[:200]}" if msg else type(exc).__name__
 
 
-def backoff_seconds(base, streak, retry_after=None):
+def backoff_seconds(base: float, streak: int, retry_after: float | None = None) -> float:
     """Wait time after `streak` (>= 1) consecutive 429 cycles: exponential backoff, at least Retry-After."""
     wait = min(base * (2**streak), max(MAX_BACKOFF, base))
     return max(wait, retry_after) if retry_after is not None else wait
 
 
-def collect_once(client, db):
+def collect_once(client: Client, db: sqlite3.Connection) -> dict[str, int]:
     """Poll every domain once. A failing domain (HTTP error, timeout) is skipped so the others still
     get stored, except HTTP 429 which stops the cycle immediately; whatever was fetched is committed."""
     new = {}
@@ -225,7 +233,7 @@ def collect_once(client, db):
     return new
 
 
-def is_active(db, vin=None):
+def is_active(db: sqlite3.Connection, vin: str | None = None) -> bool:
     """True while the car is being driven or DC charging (latest events); AC charging uses the idle interval."""
     v = config.resolve_vin(db, vin)
     if v is None:
@@ -244,18 +252,25 @@ def is_active(db, vin=None):
     return bool(avail and avail[0] in ("USAGE_MODE_DRIVING", "USAGE_MODE_ACTIVE", "USAGE_MODE_ENGINE_ON"))
 
 
-def run(client, db, interval=None, interval_active=None, once=False, stop=None):
+def run(
+    client: Client,
+    db: sqlite3.Connection,
+    interval: int | None = None,
+    interval_active: int | None = None,
+    once: bool = False,
+    stop: threading.Event | None = None,
+) -> None:
     stale = False
     last_freshness = 0.0
     streak = 0
     while True:
         cfg = config.load()  # re-read each cycle so edits apply without a restart
-        if hasattr(client, "sync_config"):
-            client.sync_config(cfg["polestar"])
+        if sync_config := getattr(client, "sync_config", None):  # only the real client follows config edits
+            sync_config(cfg["polestar"])
         idle = interval or cfg["interval"]
         active = interval_active or cfg["interval_active"]
         stamp = datetime.now(UTC).strftime("%H:%M:%S")
-        if hasattr(client, "configured") and not client.configured:
+        if not getattr(client, "configured", True):
             msg = (
                 "missing Polestar API credentials: set POLESTAR_APP_ID and POLESTAR_SECRET "
                 "(or configure them in the dashboard Settings tab)"
@@ -328,7 +343,7 @@ def run(client, db, interval=None, interval_active=None, once=False, stop=None):
             break
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser()
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--once", action="store_true")

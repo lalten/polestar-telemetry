@@ -11,9 +11,12 @@ Typical flows:
 import argparse
 import datetime as dt
 import json
+import sqlite3
 import sys
 import threading
 import time
+from collections.abc import Callable
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -21,7 +24,7 @@ from dotenv import load_dotenv
 
 from . import collect, config, stats
 
-DB_PATH = None  # optional override (primarily for tests)
+DB_PATH: str | None = None  # optional override (primarily for tests)
 
 PROMPT = """You write the %(adj)s "hot takes" for the owner of a Polestar 2. Below is a JSON summary of \
 the last %(unit)s's usage from their own telemetry tracker. All energy figures are estimates and there are no \
@@ -87,7 +90,7 @@ PROVIDERS = {
 }
 
 
-def build_prompt(period_stats):
+def build_prompt(period_stats: dict[str, Any]) -> str:
     kind = period_stats.get("kind", "week")
     return PROMPT % {
         "adj": ADJ[kind],
@@ -97,18 +100,18 @@ def build_prompt(period_stats):
     }
 
 
-def has_data(period_stats):
+def has_data(period_stats: dict[str, Any]) -> bool:
     """The data gate: a period with no trips and no charge sessions gets no report."""
     return bool(
         (period_stats.get("driving") or {}).get("trips") or (period_stats.get("charging") or {}).get("sessions")
     )
 
 
-def exists(db, week):
+def exists(db: sqlite3.Connection, week: str) -> bool:
     return db.execute("SELECT 1 FROM reports WHERE week = ?", (week,)).fetchone() is not None
 
 
-def store(db, week, markdown, week_stats, model):
+def store(db: sqlite3.Connection, week: str, markdown: str, week_stats: dict[str, Any], model: str) -> None:
     db.execute(
         "INSERT OR REPLACE INTO reports (week, created_at, model, markdown, stats) VALUES (?,?,?,?,?)",
         (
@@ -123,7 +126,7 @@ def store(db, week, markdown, week_stats, model):
     db.commit()
 
 
-def record_failure(db, week, error):
+def record_failure(db: sqlite3.Connection, week: str, error: str) -> None:
     """Remember that the report for `week` could not be written (shown on the Report tab)."""
     stats.kind_of(week)
     db.execute(
@@ -133,7 +136,7 @@ def record_failure(db, week, error):
     db.commit()
 
 
-def _of_kind(pid, kind):
+def _of_kind(pid: str, kind: str | None) -> bool:
     try:
         actual = stats.kind_of(pid)
         return kind is None or actual == kind
@@ -141,7 +144,7 @@ def _of_kind(pid, kind):
         return False
 
 
-def latest_failure(db, kind=None):
+def latest_failure(db: sqlite3.Connection, kind: str | None = None) -> dict[str, Any] | None:
     """The newest failure (of `kind`, or any) whose period still has no report, as {week, failed_at, error}."""
     rows = db.execute(
         "SELECT week, failed_at, error FROM report_failures "
@@ -151,21 +154,21 @@ def latest_failure(db, kind=None):
     return dict(zip(("week", "failed_at", "error"), row, strict=True)) if row else None
 
 
-def list_reports(db, kind=None):
+def list_reports(db: sqlite3.Connection, kind: str | None = None) -> list[dict[str, Any]]:
     """Stored reports (of `kind`, or all), newest period first. The `week` key holds the period id."""
     rows = db.execute("SELECT week, created_at, model FROM reports").fetchall()
     out = [{"week": w, "created_at": c, "model": m} for w, c, m in rows if _of_kind(w, kind)]
     return sorted(out, key=lambda r: stats.bounds(r["week"])[1], reverse=True)
 
 
-def list_weeks(db):
+def list_weeks(db: sqlite3.Connection) -> list[dict[str, Any]]:
     return list_reports(db, "week")
 
 
 MAX_CATCHUP = {"week": 4, "month": 3, "quarter": 2, "year": 1}
 
 
-def due(db, now):
+def due(db: sqlite3.Connection, now: dt.datetime) -> list[str]:
     """Ids of ended periods due for a report (last full, missed since the newest stored up to MAX_CATCHUP,
     and failed) that have no report yet and have data."""
     candidates = []
@@ -188,17 +191,22 @@ def due(db, now):
     return [pid for pid in dict.fromkeys(candidates) if not exists(db, pid) and has_data(stats.summary(db, pid))]
 
 
-def get(db, week):
+def get(db: sqlite3.Connection, week: str) -> dict[str, Any] | None:
     row = db.execute("SELECT week, created_at, model, markdown, stats FROM reports WHERE week = ?", (week,)).fetchone()
     return dict(zip(("week", "created_at", "model", "markdown", "stats"), row, strict=True)) if row else None
 
 
-def _api_key(provider, rcfg):
+def _api_key(provider: str, rcfg: dict[str, Any]) -> str | None:
     val = (rcfg.get(PROVIDERS[provider]["key"]) or "").strip()
     return val or None
 
 
-def resolve_provider(provider=None, model=None, base_url=None, cfg=None):
+def resolve_provider(
+    provider: str | None = None,
+    model: str | None = None,
+    base_url: str | None = None,
+    cfg: config.Config | None = None,
+) -> tuple[str, str, str, str | None]:
     """Return (provider, model, api_key, base_url) from arguments, env vars and config.toml."""
     load_dotenv()
     rcfg = (cfg if cfg is not None else config.load())["report"]
@@ -226,7 +234,7 @@ def resolve_provider(provider=None, model=None, base_url=None, cfg=None):
     return provider, model, api_key, base_url
 
 
-def _endpoint(spec, model, base_url):
+def _endpoint(spec: dict[str, str], model: str, base_url: str | None) -> str:
     fmt = spec["format"]
     if fmt == "anthropic":
         if not base_url:
@@ -248,7 +256,9 @@ def _endpoint(spec, model, base_url):
     return f"{base_url.rstrip('/')}/models/{clean_model}:generateContent"
 
 
-def _build_request(spec, model, api_key, prompt, base_url):
+def _build_request(
+    spec: dict[str, str], model: str, api_key: str, prompt: str, base_url: str | None
+) -> tuple[str, dict[str, str], dict[str, Any]]:
     fmt = spec["format"]
     url = _endpoint(spec, model, base_url)
     if fmt == "anthropic":
@@ -263,7 +273,7 @@ def _build_request(spec, model, api_key, prompt, base_url):
     return url, headers, body
 
 
-def _extract_text(fmt, data):
+def _extract_text(fmt: str, data: dict[str, Any]) -> str:
     if fmt == "anthropic":
         return "".join(
             b.get("text", "") for b in (data.get("content") or []) if isinstance(b, dict) and b.get("type") == "text"
@@ -281,7 +291,7 @@ def _extract_text(fmt, data):
     return "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought"))
 
 
-def _error_detail(response):
+def _error_detail(response: httpx.Response) -> str:
     try:
         body = response.json()
     except ValueError:
@@ -296,7 +306,16 @@ def _error_detail(response):
     return response.text.strip()[:200]
 
 
-def call_llm(prompt, provider, model, api_key, base_url=None, timeout=120, retries=3, http=None):
+def call_llm(
+    prompt: str,
+    provider: str,
+    model: str,
+    api_key: str,
+    base_url: str | None = None,
+    timeout: float = 120,
+    retries: int = 3,
+    http: httpx.Client | None = None,
+) -> str:
     """Send a single text prompt to the configured LLM provider API and return the text response."""
     spec = PROVIDERS[provider]
     url, headers, body = _build_request(spec, model, api_key, prompt, base_url)
@@ -327,10 +346,18 @@ def call_llm(prompt, provider, model, api_key, base_url=None, timeout=120, retri
             client.close()
 
 
-def generate(db, pid, model=None, force=False, provider=None, base_url=None, http=None):
+def generate(
+    db: sqlite3.Connection,
+    pid: str,
+    model: str | None = None,
+    force: bool = False,
+    provider: str | None = None,
+    base_url: str | None = None,
+    http: httpx.Client | None = None,
+) -> str:
     """Create and store the report for period `pid` via the configured API provider. Returns the markdown."""
-    if exists(db, pid) and not force:
-        return get(db, pid)["markdown"]
+    if not force and (existing := get(db, pid)):
+        return existing["markdown"]
     prov, mod, api_key, url = resolve_provider(provider, model, base_url)
     period_stats = stats.summary(db, pid)
     markdown = call_llm(build_prompt(period_stats), prov, mod, api_key, base_url=url, http=http)
@@ -338,7 +365,7 @@ def generate(db, pid, model=None, force=False, provider=None, base_url=None, htt
     return markdown
 
 
-def has_api_key(cfg=None):
+def has_api_key(cfg: config.Config | None = None) -> bool:
     """True if at least one LLM provider API key is set in the environment, `.env`, or `config.toml`."""
     load_dotenv()
     rcfg = (cfg if cfg is not None else config.load())["report"]
@@ -364,7 +391,7 @@ SCHEDULE_WHEN = {
 _CADENCE_TO_KIND = {"weekly": "week", "monthly": "month", "quarterly": "quarter", "yearly": "year"}
 
 
-def _parse_cadence(val):
+def _parse_cadence(val: object) -> str:
     """Parse a report schedule cadence (daily/weekly/monthly/quarterly/yearly)."""
     if isinstance(val, str):
         norm = val.strip().lower()
@@ -373,14 +400,14 @@ def _parse_cadence(val):
     raise ValueError(f"invalid report schedule: {val!r}; expected one of {', '.join(SCHEDULE_CADENCES)}")
 
 
-def schedule_interval_start(cadence, day):
+def schedule_interval_start(cadence: str, day: dt.date) -> dt.date:
     """Local start date of the schedule interval containing `day`."""
     if cadence == "daily":
         return day
     return stats.bounds(stats.period_id(_CADENCE_TO_KIND[cadence], day))[1]
 
 
-def next_schedule_on_or_after(cadence, day):
+def next_schedule_on_or_after(cadence: str, day: dt.date) -> dt.date:
     """Earliest local date on or after `day` when `cadence` runs."""
     if cadence == "daily":
         return day
@@ -388,7 +415,7 @@ def next_schedule_on_or_after(cadence, day):
     return start if start == day else end
 
 
-def effective_schedule(db):
+def effective_schedule(db: sqlite3.Connection) -> dict[str, Any]:
     """Return {'enabled': bool, 'cadence': str, 'last_run_date': str | None}."""
     row = db.execute("SELECT enabled, cadence, last_run_date FROM report_schedule WHERE id = 1").fetchone()
     enabled_val, cadence_val, last_run = row if row else (None, None, None)
@@ -397,7 +424,7 @@ def effective_schedule(db):
     return {"enabled": enabled, "cadence": cadence, "last_run_date": last_run}
 
 
-def set_schedule(db, enabled, cadence):
+def set_schedule(db: sqlite3.Connection, enabled: bool, cadence: str) -> None:
     """Store the automatic report schedule cadence while preserving `last_run_date`."""
     parsed = _parse_cadence(cadence)
     ts = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
@@ -410,7 +437,7 @@ def set_schedule(db, enabled, cadence):
     db.commit()
 
 
-def record_schedule_run(db, local_date):
+def record_schedule_run(db: sqlite3.Connection, local_date: dt.date) -> None:
     """Record the local calendar date of a scheduled check without touching schedule settings."""
     db.execute(
         "INSERT INTO report_schedule (id, last_run_date) VALUES (1, ?) "
@@ -420,7 +447,13 @@ def record_schedule_run(db, local_date):
     db.commit()
 
 
-def maybe_run_scheduled(db, cfg=None, now=None, notify=None, http=None):
+def maybe_run_scheduled(
+    db: sqlite3.Connection,
+    cfg: config.Config | None = None,
+    now: dt.datetime | None = None,
+    notify: Callable[[str, str], None] | None = None,
+    http: httpx.Client | None = None,
+) -> dict[str, Any] | None:
     """Run due reports at most once per scheduled interval, starting at 00:00 local time.
 
     Silently skips when reports are disabled, scheduling is off, or no LLM API key is set.
@@ -451,7 +484,7 @@ def maybe_run_scheduled(db, cfg=None, now=None, notify=None, http=None):
     return out
 
 
-def provider_status(cfg=None):
+def provider_status(cfg: config.Config | None = None) -> tuple[str | None, str | None]:
     """Return ('provider/model', None) if report generation is configured, else (None, reason)."""
     try:
         prov, mod, _, _ = resolve_provider(cfg=cfg)
@@ -460,7 +493,15 @@ def provider_status(cfg=None):
     return f"{prov}/{mod}", None
 
 
-def run_period(db, pid, model=None, force=False, provider=None, base_url=None, http=None):
+def run_period(
+    db: sqlite3.Connection,
+    pid: str,
+    model: str | None = None,
+    force: bool = False,
+    provider: str | None = None,
+    base_url: str | None = None,
+    http: httpx.Client | None = None,
+) -> dict[str, Any]:
     """Generate period `pid`, enforcing the data gate and preserving existing reports on failure."""
     stats.kind_of(pid)
     had_existing = exists(db, pid)
@@ -484,7 +525,14 @@ def run_period(db, pid, model=None, force=False, provider=None, base_url=None, h
     return {"period": pid, "status": "generated", "error": None, "preserved": had_existing}
 
 
-def run_due(db, now=None, model=None, provider=None, base_url=None, http=None):
+def run_due(
+    db: sqlite3.Connection,
+    now: dt.datetime | None = None,
+    model: str | None = None,
+    provider: str | None = None,
+    base_url: str | None = None,
+    http: httpx.Client | None = None,
+) -> dict[str, Any]:
     """Generate all due periods."""
     resolve_provider(provider, model, base_url)
     now = now or _now()
@@ -494,15 +542,15 @@ def run_due(db, now=None, model=None, provider=None, base_url=None, http=None):
     return {"results": results}
 
 
-def _now():
+def _now() -> dt.datetime:
     return dt.datetime.now(ZoneInfo(config.load()["report"]["timezone"]))
 
 
-def _default_week():
+def _default_week() -> str:
     return stats.last_full_week(_now())
 
 
-def main():
+def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--check", action="store_true", help="verify report provider and API key configuration")

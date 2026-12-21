@@ -16,9 +16,12 @@ import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import BinaryIO
+
+StrPath = str | os.PathLike[str]
 
 
-def _backup_to_temp(db_path, directory):
+def _backup_to_temp(db_path: StrPath, directory: StrPath) -> Path:
     fd, tmp_path = tempfile.mkstemp(prefix=".tmp-backup-", suffix=".db", dir=directory)
     os.close(fd)
     os.chmod(tmp_path, 0o600)
@@ -32,7 +35,7 @@ def _backup_to_temp(db_path, directory):
     return Path(tmp_path)
 
 
-def _list_backups(dest_dir):
+def _list_backups(dest_dir: StrPath) -> list[Path]:
     dest = Path(dest_dir)
     if not dest.is_dir():
         return []
@@ -40,7 +43,7 @@ def _list_backups(dest_dir):
     return sorted(files, key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
 
 
-def is_due(dest_dir, interval_hours=24, now=None):
+def is_due(dest_dir: StrPath, interval_hours: float = 24, now: float | None = None) -> bool:
     """True when no backup exists in `dest_dir` or the newest is at least `interval_hours` old."""
     backups = _list_backups(dest_dir)
     if not backups:
@@ -49,7 +52,7 @@ def is_due(dest_dir, interval_hours=24, now=None):
     return (current - backups[0].stat().st_mtime) >= interval_hours * 3600
 
 
-def backup_db(db_path, dest_dir, keep=14, now=None):
+def backup_db(db_path: StrPath, dest_dir: StrPath, keep: int = 14, now: float | None = None) -> tuple[Path, int]:
     """Create a gzipped online backup in `dest_dir` (0700, file 0600) and prune beyond `keep`.
 
     Returns `(out_path, kept_count)`."""
@@ -92,7 +95,7 @@ def backup_db(db_path, dest_dir, keep=14, now=None):
     return out, len(backups)
 
 
-def backup_stdout(db_path, out=None):
+def backup_stdout(db_path: StrPath, out: BinaryIO | None = None) -> None:
     """Create an online SQLite backup in a private temp file and stream gzip bytes to `out` (default stdout)."""
     target = sys.stdout.buffer if out is None else out
     tmp_db = _backup_to_temp(db_path, tempfile.gettempdir())
@@ -106,7 +109,7 @@ def backup_stdout(db_path, out=None):
             pass
 
 
-def main():
+def main() -> None:
     from . import collect, config
 
     cfg = config.load()

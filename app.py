@@ -3,7 +3,9 @@
 import json
 import math
 import os
+import sqlite3
 from contextlib import closing
+from typing import Any, Never
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -52,7 +54,7 @@ st.set_page_config(
 st.markdown(theme.CSS, unsafe_allow_html=True)
 
 
-def _auth_gate(error=None, caption=None, action=None):
+def _auth_gate(error: str | None = None, caption: str | None = None, action: str | None = None) -> Never:
     _, mid, _ = st.columns([1, 2, 1])
     with mid, st.container(border=True):
         st.subheader("Polestar telemetry")
@@ -84,22 +86,24 @@ CFG = config.load()
 LOCAL_TZ = ZoneInfo(CFG["timezone"])  # not the machine's: the server container runs in UTC
 
 
-def manual_costs():
+def manual_costs() -> dict[int, float]:
     with closing(connect(DB_PATH)) as db:
         return costs.load(db)
 
 
-def manual_locations():
+def manual_locations() -> dict[int, str]:
     with closing(connect(DB_PATH)) as db:
         return costs.load_locations(db)
 
 
-def battery_kwh():
+def battery_kwh() -> float:
     return float(CFG["battery_kwh"])
 
 
 @st.cache_data(ttl=60)
-def load_all(path, tz, vin=None):
+def load_all(
+    path: str, tz: str, vin: str | None = None
+) -> tuple[dict[str, pd.DataFrame], dict[str, tuple[int, float]]]:
     with closing(connect(path)) as db:
         v = config.resolve_vin(db, vin)
         data = {d: derive.load(db, d, vin=v) for d in DOMAINS}
@@ -120,7 +124,7 @@ def load_all(path, tz, vin=None):
 
 
 @st.fragment(run_every=60)
-def now_tab():
+def now_tab() -> None:
     if not auth.can_view(DB_PATH):
         st.rerun(scope="app")
     cfg = config.load()
@@ -291,8 +295,9 @@ REPORT_KIND = {7: "week", 30: "month", 90: "quarter", 365: "year"}  # the Period
 ADJ = {"week": "weekly", "month": "monthly", "quarter": "quarterly", "year": "yearly"}
 
 
-def show_report(rdb, pid, heading=None):
+def show_report(rdb: sqlite3.Connection, pid: str, heading: str | None = None) -> None:
     r = report.get(rdb, pid)
+    assert r is not None  # pid comes from report.list_reports
     with st.container(border=True):
         if heading:  # the All view has no selector naming the period
             st.caption(heading)
@@ -305,7 +310,7 @@ def show_report(rdb, pid, heading=None):
         st.json(json.loads(r["stats"]), expanded=1)
 
 
-def _due_notice(out):
+def _due_notice(out: dict[str, Any]) -> tuple[str, str]:
     gen = [r for r in out["results"] if r["status"] == "generated"]
     failed = [r for r in out["results"] if r["status"] == "failed"]
     parts = []
@@ -321,7 +326,16 @@ def _due_notice(out):
     return "success", msg
 
 
-def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now_local, expanded=None):
+def report_admin_panel(
+    rdb: sqlite3.Connection,
+    kind: str | None,
+    reports: list[dict[str, Any]],
+    failure: dict[str, Any] | None,
+    all_trips: pd.DataFrame,
+    all_sessions: pd.DataFrame,
+    now_local: pd.Timestamp,
+    expanded: bool | None = None,
+) -> None:
     if expanded is None:
         expanded = not reports and auth.can_edit(DB_PATH)
     with st.expander("Generate report", expanded=expanded):
@@ -378,7 +392,7 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                     pick_default = ended_missing[0] if ended_missing else (ended[0] if ended else avail_periods[0])
                     default_idx = avail_periods.index(pick_default)
 
-                def fmt_period(p):
+                def fmt_period(p: str) -> str:
                     tags = []
                     if p in in_progress:
                         tags.append("in progress")
@@ -436,14 +450,17 @@ def report_admin_panel(rdb, kind, reports, failure, all_trips, all_sessions, now
                 help="The collector checks at 00:00 at the start of each interval and writes any newly ended period that has data.",
             )
             s1, s2 = st.columns([2, 1], vertical_alignment="bottom")
-            cadence = s1.segmented_control(
-                f"Schedule ({cfg['report']['timezone']})",
-                list(report.SCHEDULE_CADENCES),
-                format_func=str.capitalize,
-                required=True,
-                key="report_sched_cadence",
-                disabled=not auto_on,
-            )
+            cadence = (
+                s1.segmented_control(
+                    f"Schedule ({cfg['report']['timezone']})",
+                    list(report.SCHEDULE_CADENCES),
+                    format_func=str.capitalize,
+                    required=True,
+                    key="report_sched_cadence",
+                    disabled=not auto_on,
+                )
+                or report.DEFAULT_SCHEDULE_CADENCE
+            )  # never empty: required=True
             if s2.button("Save schedule", key="report_sched_save", width="stretch") and auth.can_edit(DB_PATH):
                 report.set_schedule(rdb, auto_on, cadence)
                 msg = (
@@ -682,9 +699,11 @@ with tab_charge:
                     disabled=pick != other,
                     placeholder="e.g. Ionity A7",
                 )
-                if l3.button(
-                    "Save location", key=f"saveloc_{sk}", width="stretch", disabled=pick is None
-                ) and auth.can_edit(DB_PATH):
+                if (
+                    l3.button("Save location", key=f"saveloc_{sk}", width="stretch", disabled=pick is None)
+                    and pick is not None
+                    and auth.can_edit(DB_PATH)
+                ):
                     try:
                         with closing(connect(DB_PATH)) as wdb:
                             costs.set_location(wdb, sk, label if pick == other else pick)
@@ -917,7 +936,7 @@ with tab_air:
             delta=f"{views.AIR_LABEL[status]} (limits {cfg_a['air']['good']} and {cfg_a['air']['moderate']})"
             if status
             else None,
-            delta_color={"good": "normal", "moderate": "off", "high": "inverse"}.get(status, "off"),
+            delta_color="normal" if status == "good" else "inverse" if status == "high" else "off",
             delta_arrow="off",
             help="Fine particles in the cabin. The API does not give the unit; assumed µg/m³. Good, Moderate and High "
             "follow the WHO 2021 guideline values and can be changed with AIR_GOOD / AIR_MODERATE or under [air] in config.toml.",

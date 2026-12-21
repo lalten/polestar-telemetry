@@ -8,7 +8,10 @@ import os
 import signal
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from types import FrameType
+from typing import Never
 
 from dotenv import load_dotenv
 
@@ -17,7 +20,9 @@ from . import auth
 APP_PATH = Path(__file__).resolve().parent.parent / "app.py"
 
 
-def build_command(secrets_path, argv=None, app_path=None):
+def build_command(
+    secrets_path: str, argv: Sequence[str] | None = None, app_path: str | Path | None = None
+) -> list[str]:
     return [
         sys.executable,
         "-m",
@@ -29,14 +34,14 @@ def build_command(secrets_path, argv=None, app_path=None):
     ]
 
 
-def run(argv=None, app_path=None):
+def run(argv: Sequence[str] | None = None, app_path: str | Path | None = None) -> int:
     load_dotenv()
     secrets_path = auth.write_streamlit_secrets()
     previous = {}
     try:
         proc = subprocess.Popen(build_command(secrets_path, argv=argv, app_path=app_path))
 
-        def forward(signum, _frame):
+        def forward(signum: int, _frame: FrameType | None) -> None:
             if proc.poll() is None:
                 proc.send_signal(signum)
 
@@ -55,7 +60,7 @@ def run(argv=None, app_path=None):
             pass
 
 
-def main():
+def main() -> Never:
     raise SystemExit(run(sys.argv[1:]))
 
 

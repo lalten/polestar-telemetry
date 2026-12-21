@@ -1,5 +1,9 @@
 import datetime as dt
 import json
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -24,27 +28,27 @@ KEY_VARS = (
 
 
 @pytest.fixture(autouse=True)
-def no_personal_config(tmp_path, monkeypatch):
+def no_personal_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "none.toml"))  # defaults only, never the real config.toml
     monkeypatch.setattr(report, "load_dotenv", lambda: None)
     for var in KEY_VARS:
         monkeypatch.delenv(var, raising=False)
 
 
-def _mock_http(handler):
+def _mock_http(handler: Callable[[httpx.Request], httpx.Response]) -> httpx.Client:
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def epoch(day, hour, minute=0):
+def epoch(day: int, hour: int, minute: int = 0) -> float:
     return (dt.datetime(2026, 5, day, hour, tzinfo=TZ) + dt.timedelta(minutes=minute)).timestamp()
 
 
-def snap(db, n, domain, t, **p):
+def snap(db: sqlite3.Connection, n: int, domain: str, t: float, **p: Any) -> None:
     store(db, VIN, domain, {"vin": VIN, "timestamp": {"seconds": str(int(t))}, "metaEventId": f"e{n}", **p})
 
 
 @pytest.fixture
-def db(tmp_path):
+def db(tmp_path: Path) -> sqlite3.Connection:
     d = connect(str(tmp_path / "t.db"))
     n = 0
     # 2026-W20 = Mon 11 May .. Sun 17 May. One 30 km trip (6 % SoC) on Tue 12 May, one charge on Wed 13 May.
@@ -77,7 +81,7 @@ def db(tmp_path):
     return d
 
 
-def test_week_helpers():
+def test_week_helpers() -> None:
     assert stats.week_start("2026-W20") == dt.date(2026, 5, 11)
     assert stats.week_id(dt.date(2026, 5, 17)) == "2026-W20"
     # Wednesday 20 May 2026: the last full week is 11-17 May
@@ -86,7 +90,7 @@ def test_week_helpers():
     assert stats.last_full_week(dt.datetime(2026, 5, 17, 23)) == "2026-W19"
 
 
-def test_period_ids_for_every_kind():
+def test_period_ids_for_every_kind() -> None:
     assert stats.kind_of("2026-W05") == "week" and stats.kind_of("2026-11") == "month"
     assert stats.kind_of("2026-Q4") == "quarter" and stats.kind_of("2026") == "year"
     assert stats.bounds("2026-12") == ("month", dt.date(2026, 12, 1), dt.date(2027, 1, 1))
@@ -110,7 +114,7 @@ def test_period_ids_for_every_kind():
             stats.bounds(bad)
 
 
-def test_month_and_quarter_stats(db):
+def test_month_and_quarter_stats(db: sqlite3.Connection) -> None:
     m = stats.summary(db, "2026-05")
     assert m["kind"] == "month" and m["period"] == {"start": "2026-05-01", "end": "2026-05-31"}
     assert m["driving"]["trips"] == 1 and "by_month" not in m
@@ -121,17 +125,21 @@ def test_month_and_quarter_stats(db):
     assert "monthly" in report.build_prompt(m) and "by_month" in report.build_prompt(q)
 
 
-def test_reports_are_listed_by_kind_and_due_skips_stored_ones(db):
+def test_reports_are_listed_by_kind_and_due_skips_stored_ones(db: sqlite3.Connection) -> None:
     for pid in ("2026-W20", "2026-W19", "2026-05", "2026-Q2"):
         report.store(db, pid, "## x", {}, "anthropic/claude-sonnet-5-5")
     assert [r["week"] for r in report.list_reports(db, "week")] == ["2026-W20", "2026-W19"]
     assert [r["week"] for r in report.list_reports(db, "month")] == ["2026-05"]
     report.record_failure(db, "2026-06", "failed while generating the report")
-    assert report.latest_failure(db, "week") is None and report.latest_failure(db, "month")["week"] == "2026-06"
+    assert (
+        report.latest_failure(db, "week") is None
+        and (f := report.latest_failure(db, "month"))
+        and f["week"] == "2026-06"
+    )
     assert report.due(db, dt.datetime(2026, 7, 2, 9)) == []  # Q2 is stored; W26, June and 2025 have no data
 
 
-def test_weekly_stats_contents_and_privacy(db):
+def test_weekly_stats_contents_and_privacy(db: sqlite3.Connection) -> None:
     s = stats.summary(db, "2026-W20")
     assert s["period"] == {"start": "2026-05-11", "end": "2026-05-17"}
     assert s["driving"]["trips"] == 1 and s["driving"]["km"] == 30.0
@@ -141,43 +149,48 @@ def test_weekly_stats_contents_and_privacy(db):
     assert VIN not in blob and "latitude" not in blob and "3.5678" not in blob and "50.1234" not in blob
 
 
-def test_weekly_stats_use_a_manual_cost(db):
+def test_weekly_stats_use_a_manual_cost(db: sqlite3.Connection) -> None:
     assert stats.summary(db, "2026-W20")["charging"]["cost_eur"] is None  # no price configured: unknown
     costs.set_cost(db, int(epoch(13, 23)), 6.4)
     s = stats.summary(db, "2026-W20")["charging"]
     assert s["cost_eur"] == 6.4 and s["potential_saving_eur"] == 0
 
 
-def test_failure_is_recorded_shown_until_a_report_exists_and_then_cleared(db):
+def test_failure_is_recorded_shown_until_a_report_exists_and_then_cleared(db: sqlite3.Connection) -> None:
     assert report.latest_failure(db) is None
     report.record_failure(db, "2026-W21", "failed while generating the report (exit 1)")
     report.record_failure(db, "2026-W21", "failed while storing the report (exit 1)")  # a later run replaces it
     got = report.latest_failure(db)
-    assert got["week"] == "2026-W21" and "storing" in got["error"] and got["failed_at"].endswith("+00:00")
+    assert (
+        got is not None
+        and got["week"] == "2026-W21"
+        and "storing" in got["error"]
+        and got["failed_at"].endswith("+00:00")
+    )
     report.store(db, "2026-W21", "## ok", {"week": "2026-W21"}, "anthropic/claude-sonnet-5-5")
     assert report.latest_failure(db) is None
     assert db.execute("SELECT COUNT(*) FROM report_failures").fetchone()[0] == 0
 
 
-def test_failure_text_is_truncated(db):
+def test_failure_text_is_truncated(db: sqlite3.Connection) -> None:
     report.record_failure(db, "2026-W21", "x" * 1000)
-    assert len(report.latest_failure(db)["error"]) == 300
+    assert (f := report.latest_failure(db)) and len(f["error"]) == 300
 
 
-def test_record_failure_rejects_invalid_period_ids(db):
+def test_record_failure_rejects_invalid_period_ids(db: sqlite3.Connection) -> None:
     for bad in ("*", "bad", "", "2026-99"):
         with pytest.raises(ValueError):
             report.record_failure(db, bad, "some error")
     assert db.execute("SELECT COUNT(*) FROM report_failures").fetchone()[0] == 0
 
 
-def test_report_store_roundtrip(db):
+def test_report_store_roundtrip(db: sqlite3.Connection) -> None:
     assert not report.exists(db, "2026-W20")
     report.store(db, "2026-W20", "## Hi\n- a\n", {"week": "2026-W20"}, "anthropic/claude-sonnet-5-5")
     assert report.exists(db, "2026-W20")
     assert report.list_weeks(db)[0]["week"] == "2026-W20"
     got = report.get(db, "2026-W20")
-    assert got["markdown"].startswith("## Hi") and got["model"] == "anthropic/claude-sonnet-5-5"
+    assert got is not None and got["markdown"].startswith("## Hi") and got["model"] == "anthropic/claude-sonnet-5-5"
 
 
 @pytest.mark.parametrize(
@@ -235,12 +248,20 @@ def test_report_store_roundtrip(db):
     ],
 )
 def test_generate_each_provider(
-    db, monkeypatch, provider, env_var, expected_url, auth_header, expected_auth, resp_json, expected_model
-):
+    db: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    env_var: str,
+    expected_url: str,
+    auth_header: str,
+    expected_auth: str,
+    resp_json: dict[str, Any],
+    expected_model: str,
+) -> None:
     monkeypatch.setenv(env_var, expected_auth.removeprefix("Bearer "))
     calls = []
 
-    def handler(req):
+    def handler(req: httpx.Request) -> httpx.Response:
         calls.append(req)
         return httpx.Response(200, json=resp_json)
 
@@ -263,7 +284,7 @@ def test_generate_each_provider(
         assert "max_tokens" not in body
     else:
         assert body["model"] == expected_model and "max_tokens" not in body
-    assert report.get(db, "2026-W20")["model"] == f"{provider}/{expected_model}"
+    assert (got := report.get(db, "2026-W20")) and got["model"] == f"{provider}/{expected_model}"
 
     # second call without force reuses the stored report without calling HTTP
     md2 = report.generate(db, "2026-W20", http=http)
@@ -273,7 +294,7 @@ def test_generate_each_provider(
     assert len(calls) == 2
 
 
-def test_api_keys_from_toml_and_env_override(tmp_path, monkeypatch):
+def test_api_keys_from_toml_and_env_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = tmp_path / "c.toml"
     cfg.write_text('[report]\nopenai_api_key = "toml-oai"\n')
     monkeypatch.setenv("CONFIG_PATH", str(cfg))
@@ -284,11 +305,11 @@ def test_api_keys_from_toml_and_env_override(tmp_path, monkeypatch):
     assert report.resolve_provider() == ("openai", "gpt-6.2-sol", "env-oai", None)
 
 
-def test_custom_base_url_override(db, monkeypatch):
+def test_custom_base_url_override(db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REPORT_OPENAI_API_KEY", "sk-proxy")
     calls = []
 
-    def handler(req):
+    def handler(req: httpx.Request) -> httpx.Response:
         calls.append(req)
         return httpx.Response(200, json={"choices": [{"message": {"content": "## Proxy report"}}]})
 
@@ -298,10 +319,10 @@ def test_custom_base_url_override(db, monkeypatch):
     assert md == "## Proxy report"
     assert str(calls[0].url) == "https://proxy.example/v1/chat/completions"
     assert json.loads(calls[0].content)["model"] == "my-model"
-    assert report.get(db, "2026-W20")["model"] == "openai/my-model"
+    assert (got := report.get(db, "2026-W20")) and got["model"] == "openai/my-model"
 
 
-def test_resolve_provider_errors_and_explicit_selection(monkeypatch):
+def test_resolve_provider_errors_and_explicit_selection(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError, match="REPORT_ANTHROPIC_API_KEY"):
         report.resolve_provider()
 
@@ -319,7 +340,7 @@ def test_resolve_provider_errors_and_explicit_selection(monkeypatch):
         report.resolve_provider(provider="mistral")
 
 
-def test_retries_on_429_and_503(monkeypatch):
+def test_retries_on_429_and_503(monkeypatch: pytest.MonkeyPatch) -> None:
     sleeps = []
     monkeypatch.setattr(report.time, "sleep", sleeps.append)
     responses = iter(
@@ -335,7 +356,9 @@ def test_retries_on_429_and_503(monkeypatch):
     assert sleeps == [60, 2]
 
 
-def test_http_error_and_empty_response_raise_without_leaking_key(db, monkeypatch):
+def test_http_error_and_empty_response_raise_without_leaking_key(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
     secret = "sk-super-secret-value"
     monkeypatch.setenv("REPORT_OPENAI_API_KEY", secret)
     bad = _mock_http(
@@ -353,7 +376,7 @@ def test_http_error_and_empty_response_raise_without_leaking_key(db, monkeypatch
     assert not report.exists(db, "2026-W20")
 
 
-def test_cli_check(monkeypatch, capsys):
+def test_cli_check(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     import sys
 
     monkeypatch.setattr(sys, "argv", ["report", "--check"])
@@ -366,13 +389,13 @@ def test_cli_check(monkeypatch, capsys):
     assert capsys.readouterr().out.strip() == "gemini/gemini-4-hydrogen"
 
 
-def test_list_reports_ignores_invalid_period_ids(db):
+def test_list_reports_ignores_invalid_period_ids(db: sqlite3.Connection) -> None:
     for pid in ("2026-W20", "2026-99", "2026-W54"):
         report.store(db, pid, "## x", {}, "sonnet")
     assert [r["week"] for r in report.list_reports(db, None)] == ["2026-W20"]
 
 
-def test_due_skips_periods_without_data(db):
+def test_due_skips_periods_without_data(db: sqlite3.Connection) -> None:
     # W20 has the fixture's trip and charge; W21, June, Q2... the quarter and year have data too, 2025 does not
     now = dt.datetime(2026, 7, 2, 9)
     assert report.due(db, now) == ["2026-Q2"]  # W26, June and 2025 hold no trips and no sessions
@@ -380,7 +403,7 @@ def test_due_skips_periods_without_data(db):
     assert not report.has_data({"driving": {"trips": 0}, "charging": {"sessions": 0}})
 
 
-def test_due_catches_up_missed_weeks_and_retries_failed_periods(db):
+def test_due_catches_up_missed_weeks_and_retries_failed_periods(db: sqlite3.Connection) -> None:
     # Add trips in W21 (Tue 19 May) and W22 (Tue 26 May), plus a prior report in W19
     n = 100
     for day in (19, 26):
@@ -410,7 +433,9 @@ def test_due_catches_up_missed_weeks_and_retries_failed_periods(db):
     assert report.due(db, now) == ["2026-W20"]
 
 
-def test_stats_main_initializes_empty_db(tmp_path, monkeypatch, capsys):
+def test_stats_main_initializes_empty_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     import sys
 
     p = str(tmp_path / "new" / "stats.db")
@@ -421,7 +446,7 @@ def test_stats_main_initializes_empty_db(tmp_path, monkeypatch, capsys):
     assert out["period_id"] == "2026-W20" and out["driving"]["trips"] == 0
 
 
-def test_trip_crossing_period_cutoff_does_not_inflate_parked_drain(tmp_path):
+def test_trip_crossing_period_cutoff_does_not_inflate_parked_drain(tmp_path: Path) -> None:
     d = connect(str(tmp_path / "cross.db"))
     n = 0
     # Trip starts Sun 17 May 23:45 (2026-W20) and ends Mon 18 May 00:20 (2026-W21).
@@ -443,7 +468,7 @@ def test_trip_crossing_period_cutoff_does_not_inflate_parked_drain(tmp_path):
     assert s["battery"]["parked_drain_pct"] == 1.0
 
 
-def test_periods_with_data_returns_newest_first():
+def test_periods_with_data_returns_newest_first() -> None:
     import pandas as pd
 
     trips = pd.DataFrame({"start": pd.to_datetime(["2026-05-12T07:00Z", "2026-05-19T07:00Z"])})
@@ -455,9 +480,9 @@ def test_periods_with_data_returns_newest_first():
         stats.periods_with_data(trips, sessions, "decade", TZ)
 
 
-def test_provider_status(monkeypatch):
+def test_provider_status(monkeypatch: pytest.MonkeyPatch) -> None:
     label, err = report.provider_status()
-    assert label is None and "REPORT_ANTHROPIC_API_KEY" in err
+    assert label is None and err is not None and "REPORT_ANTHROPIC_API_KEY" in err
     secret = "sk-ant-never-leak"
     monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", secret)
     label, err = report.provider_status()
@@ -465,12 +490,12 @@ def test_provider_status(monkeypatch):
     assert secret not in label
 
 
-def test_run_period_generates_and_clears_failure(db, monkeypatch):
+def test_run_period_generates_and_clears_failure(db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
     report.record_failure(db, "2026-W20", "old error")
     calls = []
 
-    def handler(req):
+    def handler(req: httpx.Request) -> httpx.Response:
         calls.append(req)
         return httpx.Response(200, json={"content": [{"type": "text", "text": "## Great week\n- 30 km driven"}]})
 
@@ -479,14 +504,14 @@ def test_run_period_generates_and_clears_failure(db, monkeypatch):
     assert len(calls) == 1
     assert report.latest_failure(db) is None
     got = report.get(db, "2026-W20")
-    assert got["markdown"].startswith("## Great week")
+    assert got is not None and got["markdown"].startswith("## Great week")
 
     # Calling again without force skips with zero HTTP calls
     res_skip = report.run_period(db, "2026-W20", force=False, http=_mock_http(handler))
     assert res_skip["status"] == "skipped" and res_skip["preserved"] is True and len(calls) == 1
 
 
-def test_run_period_data_gate_skips_empty_period(db, monkeypatch):
+def test_run_period_data_gate_skips_empty_period(db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REPORT_ANTHROPIC_API_KEY", "ant-key")
     calls = []
     http = _mock_http(lambda req: (calls.append(req), httpx.Response(200, json={}))[1])
@@ -495,7 +520,9 @@ def test_run_period_data_gate_skips_empty_period(db, monkeypatch):
     assert calls == [] and report.latest_failure(db) is None and not report.exists(db, "2026-W25")
 
 
-def test_run_period_failures_preserve_existing_and_record_new(db, monkeypatch):
+def test_run_period_failures_preserve_existing_and_record_new(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")
     bad = _mock_http(lambda req: httpx.Response(500, json={"error": {"message": "boom"}}))
     monkeypatch.setattr(report.time, "sleep", lambda _: None)
@@ -503,16 +530,16 @@ def test_run_period_failures_preserve_existing_and_record_new(db, monkeypatch):
     res = report.run_period(db, "2026-W20", http=bad)
     assert res["status"] == "failed" and res["preserved"] is False and "HTTP 500" in res["error"]
     assert not report.exists(db, "2026-W20")
-    assert report.latest_failure(db)["week"] == "2026-W20"
+    assert (f := report.latest_failure(db)) and f["week"] == "2026-W20"
 
     report.store(db, "2026-W20", "## Original", {"driving": {"trips": 1}}, "openai/gpt-6.2-sol")
     res_regen = report.run_period(db, "2026-W20", force=True, http=bad)
     assert res_regen["status"] == "failed" and res_regen["preserved"] is True
     kept = report.get(db, "2026-W20")
-    assert kept["markdown"] == "## Original"
+    assert kept is not None and kept["markdown"] == "## Original"
 
 
-def test_run_due_runs_due_and_continues_on_failure(db, monkeypatch):
+def test_run_due_runs_due_and_continues_on_failure(db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RuntimeError, match="REPORT_ANTHROPIC_API_KEY"):
         report.run_due(db, now=dt.datetime(2026, 7, 2, 9))
     assert report.latest_failure(db) is None
@@ -532,7 +559,7 @@ def test_run_due_runs_due_and_continues_on_failure(db, monkeypatch):
     db.commit()
     report.store(db, "2026-W19", "## W19", {"driving": {"trips": 1}}, "openai/gpt-6.2-sol")
 
-    def handler(req):
+    def handler(req: httpx.Request) -> httpx.Response:
         body = json.loads(req.content)
         prompt = body["messages"][0]["content"]
         if '"period_id": "2026-W20"' in prompt:
@@ -542,10 +569,10 @@ def test_run_due_runs_due_and_continues_on_failure(db, monkeypatch):
     out = report.run_due(db, now=dt.datetime(2026, 5, 27, 9), http=_mock_http(handler))
     by_id = {r["period"]: r["status"] for r in out["results"]}
     assert by_id == {"2026-W20": "failed", "2026-W21": "generated"}
-    assert report.latest_failure(db)["week"] == "2026-W20"
+    assert (f := report.latest_failure(db)) and f["week"] == "2026-W20"
 
 
-def test_schedule_state_helpers_preserve_last_run(db):
+def test_schedule_state_helpers_preserve_last_run(db: sqlite3.Connection) -> None:
     assert report.effective_schedule(db) == {
         "enabled": True,
         "cadence": "weekly",
@@ -572,10 +599,10 @@ def test_schedule_state_helpers_preserve_last_run(db):
     }
     for bad in ("off", "", None, False, True, 7, "08:15", "hourly", "bogus"):
         with pytest.raises(ValueError, match="invalid report schedule"):
-            report.set_schedule(db, True, bad)
+            report.set_schedule(db, True, bad)  # ty: ignore[invalid-argument-type]  # deliberately not a cadence
 
 
-def test_schedule_migration_adds_cadence_and_defaults_weekly(tmp_path):
+def test_schedule_migration_adds_cadence_and_defaults_weekly(tmp_path: Path) -> None:
     import sqlite3
 
     path = str(tmp_path / "legacy.db")
@@ -608,7 +635,7 @@ def test_schedule_migration_adds_cadence_and_defaults_weekly(tmp_path):
     assert "cadence" in fresh_cols and "run_time" not in fresh_cols
 
 
-def test_schedule_interval_helpers():
+def test_schedule_interval_helpers() -> None:
     assert report.schedule_interval_start("daily", dt.date(2026, 5, 20)) == dt.date(2026, 5, 20)
     assert report.schedule_interval_start("weekly", dt.date(2026, 5, 20)) == dt.date(2026, 5, 18)
     assert report.schedule_interval_start("monthly", dt.date(2026, 5, 20)) == dt.date(2026, 5, 1)
@@ -624,12 +651,14 @@ def test_schedule_interval_helpers():
     assert report.next_schedule_on_or_after("yearly", dt.date(2026, 5, 20)) == dt.date(2027, 1, 1)
 
 
-def test_maybe_run_scheduled_gates_runs_per_interval_and_notifies(db, monkeypatch):
+def test_maybe_run_scheduled_gates_runs_per_interval_and_notifies(
+    db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from polestar import config
 
     notes = []
 
-    def notify(title, msg):
+    def notify(title: str, msg: str) -> None:
         notes.append((title, msg))
 
     # Disabled via [report] enabled = false
@@ -686,8 +715,8 @@ def test_maybe_run_scheduled_gates_runs_per_interval_and_notifies(db, monkeypatc
         notify=notify,
         http=http,
     )
-    assert out["results"][0]["period"] == "2026-W20" and out["results"][0]["status"] == "generated"
-    assert report.get(db, "2026-W20")["markdown"] == "## Scheduled W20"
+    assert out is not None and out["results"][0]["period"] == "2026-W20" and out["results"][0]["status"] == "generated"
+    assert (got := report.get(db, "2026-W20")) and got["markdown"] == "## Scheduled W20"
     assert len(notes) == 1
 
     # Generation failure on the next week's boundary notifies without DB data
@@ -710,7 +739,7 @@ def test_maybe_run_scheduled_gates_runs_per_interval_and_notifies(db, monkeypatc
         notify=notify,
         http=bad,
     )
-    assert out_fail["results"][0]["status"] == "failed"
+    assert out_fail is not None and out_fail["results"][0]["status"] == "failed"
     assert len(notes) == 2 and "2026-W21" in notes[1][1] and VIN not in notes[1][1]
 
 
@@ -749,7 +778,14 @@ def test_maybe_run_scheduled_gates_runs_per_interval_and_notifies(db, monkeypatc
         ),
     ],
 )
-def test_maybe_run_scheduled_cadence_boundaries(db, monkeypatch, cadence, first_run, same_interval, next_interval):
+def test_maybe_run_scheduled_cadence_boundaries(
+    db: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    cadence: str,
+    first_run: dt.datetime,
+    same_interval: dt.datetime,
+    next_interval: dt.datetime,
+) -> None:
     from polestar import config
 
     monkeypatch.setenv("REPORT_OPENAI_API_KEY", "oai-key")

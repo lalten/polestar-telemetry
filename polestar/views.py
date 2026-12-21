@@ -3,6 +3,9 @@
 Pure functions over data frames and config (no data loading), so they can be tested without running the app."""
 
 import re
+import sqlite3
+from collections.abc import Sequence
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -12,12 +15,22 @@ import streamlit as st
 from polestar import auth, charging, config, theme
 
 
-def rgba(hex_color, alpha):
+def rgba(hex_color: str, alpha: float) -> str:
     h = hex_color.lstrip("#")
     return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
 
 
-def line_chart(df, x, y, title, ytitle, mode="lines", step=False, fill=False, height=300):
+def line_chart(
+    df: pd.DataFrame,
+    x: str,
+    y: str,
+    title: str | None,
+    ytitle: str,
+    mode: str = "lines",
+    step: bool = False,
+    fill: bool = False,
+    height: int = 300,
+) -> go.Figure:
     p = theme.palette()
     fig = go.Figure(
         go.Scatter(
@@ -37,7 +50,7 @@ def line_chart(df, x, y, title, ytitle, mode="lines", step=False, fill=False, he
     return theme.style(fig, height, title)
 
 
-def day_axis(fig, days, xrange=None):
+def day_axis(fig: go.Figure, days: pd.Series, xrange: Sequence[pd.Timestamp] | None = None) -> go.Figure:
     """A date x-axis for one value per local day: the period when given (so it lines up with the time charts),
     otherwise the days found padded by one day (a lone day would otherwise fan out into hours)."""
     if xrange:
@@ -48,7 +61,15 @@ def day_axis(fig, days, xrange=None):
     return fig.update_xaxes(type="date", range=rng)
 
 
-def bar_chart(df, x, y, title, ytitle, height=300, xrange=None):
+def bar_chart(
+    df: pd.DataFrame,
+    x: str,
+    y: str,
+    title: str,
+    ytitle: str,
+    height: int = 300,
+    xrange: Sequence[pd.Timestamp] | None = None,
+) -> go.Figure:
     """One bar per local day, half a day wide on a date axis, so days without a value show as gaps."""
     p = theme.palette()
     days = pd.to_datetime(df[x])
@@ -65,14 +86,14 @@ def bar_chart(df, x, y, title, ytitle, height=300, xrange=None):
     return day_axis(theme.style(fig, height, title), days, xrange)
 
 
-def trip_line(t):
+def trip_line(t: pd.Series) -> str:
     """One trip for a tooltip: start time, places when known, distance, duration and the energy estimate."""
     where = f" {t['frm']} → {t['to']}" if isinstance(t.get("frm"), str) and isinstance(t.get("to"), str) else ""
     kwh = f" · ~{t['kwh']:.1f} kWh" if pd.notna(t.get("kwh")) else ""
     return f"{t['start']:%H:%M}{where} · {t['km']:.0f} km · {t['minutes']:.0f} min{kwh}"
 
 
-def distance_chart(trips, xrange=None, height=300):
+def distance_chart(trips: pd.DataFrame, xrange: Sequence[pd.Timestamp] | None = None, height: int = 300) -> go.Figure:
     """Distance per local day, one stacked segment per trip (same colour, split by a surface-coloured gap). Labels
     only the longest day and today, plus a dashed line at the average per calendar day. `trips` needs start, km and
     minutes; kwh, frm and to (place names) are used when present."""
@@ -126,7 +147,7 @@ def distance_chart(trips, xrange=None, height=300):
     return day_axis(theme.style(fig, height, "Distance per day"), pd.Series(days), xrange)
 
 
-def soc_gauge(soc):
+def soc_gauge(soc: float) -> go.Figure:
     """Half-circle SoC gauge; a red tint below 20 % (low), a grey one above 80 % (not amber: it would sit next to the
     orange bar), ticks at the edges."""
     p = theme.palette()
@@ -156,7 +177,7 @@ def soc_gauge(soc):
     return theme.style(fig, 200).update_layout(margin=dict(l=30, r=36, t=10, b=0))
 
 
-def _fmt_duration(minutes):
+def _fmt_duration(minutes: float) -> str:
     total = round(minutes)
     if total >= 60:
         h, m = divmod(total, 60)
@@ -164,7 +185,7 @@ def _fmt_duration(minutes):
     return f"{total} min"
 
 
-def activity_grid_chart(grid, first, last):
+def activity_grid_chart(grid: pd.DataFrame, first: pd.Timestamp, last: pd.Timestamp) -> go.Figure:
     """One row per local day from `first` to `last`, one column per hour; a cell is coloured only when the car was
     driven or charging in that hour (parked leaves it blank). The tooltip gives the minutes within that hour and,
     when the drive or charge runs longer, its full length."""
@@ -235,7 +256,7 @@ AIR_LABEL = {"good": "Good", "moderate": "Moderate", "high": "High"}
 AIR_COLOUR = {"good": "good", "moderate": "high", "high": "low"}  # theme.palette() keys: green, amber, red
 
 
-def air_bands(fig, cfg, top):
+def air_bands(fig: go.Figure, cfg: config.Config, top: float) -> go.Figure:
     """Shade the Good / Moderate / High PM2.5 bands behind a chart; `top` is the highest value on the y axis."""
     p = theme.palette()
     lim = cfg["air"]
@@ -259,7 +280,7 @@ def air_bands(fig, cfg, top):
     return fig
 
 
-def air_daily_chart(daily, cfg, xrange=None):
+def air_daily_chart(daily: pd.DataFrame, cfg: config.Config, xrange: Sequence[pd.Timestamp] | None = None) -> go.Figure:
     """Daily PM2.5: the min-max range as a grey band, the mean as a line, over the Good / Moderate / High bands.
     Days sit at local noon on the same period axis as the readings chart above it."""
     p = theme.palette()
@@ -421,18 +442,20 @@ COLUMNS = {  # readable headers and units for the tables; keys are the data fram
 }
 
 
-def table(df):
+def table(df: pd.DataFrame) -> None:
     """st.dataframe with the shared column labels and number formats."""
     st.dataframe(
         df, hide_index=True, width="stretch", column_config={c: COLUMNS[c] for c in df.columns if c in COLUMNS}
     )
 
 
-def empty(msg, icon=":material/hourglass_empty:"):
+def empty(msg: str, icon: str = ":material/hourglass_empty:") -> None:
     st.info(msg, icon=icon)
 
 
-def chips(exterior, health, pre, cfg, driving=False):
+def chips(
+    exterior: pd.DataFrame, health: pd.DataFrame, pre: pd.DataFrame, cfg: config.Config, driving: bool = False
+) -> tuple[str, str | None]:
     """Coloured status badges (lock, doors, service, air) as one markdown line."""
     out = []
     if driving:  # lock and door events are hours old while the car is in use; don't show them as current
@@ -466,7 +489,7 @@ def chips(exterior, health, pre, cfg, driving=False):
                 )
     if not pre.empty:
         q = pre.iloc[-1]
-        pm = pd.to_numeric(q.get("measuredParticulateMatter25"), errors="coerce")
+        pm = pd.to_numeric(q.get("measuredParticulateMatter25", float("nan")), errors="coerce")
         status = config.air_status(cfg, pm)
         if status:
             color = {"good": "green", "moderate": "orange", "high": "red"}[status]
@@ -474,7 +497,7 @@ def chips(exterior, health, pre, cfg, driving=False):
     return " ".join(out), warn
 
 
-def location_map(loc, cfg, height=340):
+def location_map(loc: pd.Series, cfg: config.Config, height: int = 340) -> go.Figure:
     p = theme.palette()
     lat, lon = loc["coordinate.latitude"], loc["coordinate.longitude"]
     fig = go.Figure()
@@ -509,11 +532,18 @@ def location_map(loc, cfg, height=340):
     return theme.style(fig, height).update_layout(margin=dict(l=0, r=0, t=0, b=0))
 
 
-def fmt_daily(t):
+def fmt_daily(t: dict[str, Any] | None) -> str:
     return f"{int(t.get('hour') or 0):02d}:{int(t.get('minute') or 0):02d}" if t else "—"
 
 
-def charging_notes(db, b, charging_now, now, cfg, location):
+def charging_notes(
+    db: sqlite3.Connection,
+    b: pd.Series,
+    charging_now: bool,
+    now: pd.Timestamp,
+    cfg: config.Config,
+    location: pd.DataFrame,
+) -> list[str]:
     """Exceptions only: plug trouble, or charging at a peak rate while a cheaper window is coming."""
     notes = []
     target = charging.target_soc(charging.latest_payload(db, "targetSoc"))
@@ -540,7 +570,7 @@ def charging_notes(db, b, charging_now, now, cfg, location):
     return notes
 
 
-def admin_gate(db_path):
+def admin_gate(db_path: str) -> bool:
     """Gate an editing panel behind OIDC admin access; returns True when the signed-in user is an admin."""
     if auth.can_edit(db_path):
         return True

@@ -1,5 +1,10 @@
 """Hero's Path: place labelling and stop derivation on small synthetic frames (made-up coordinates)."""
 
+import sqlite3
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
 import pandas as pd
 import pytest
 
@@ -9,7 +14,7 @@ HOME, FAR = (57.7000, 11.9000), (57.8000, 12.1000)
 CFG = {"locations": [{"name": "Home", "lat": HOME[0], "lon": HOME[1], "radius_m": 100}]}
 
 
-def loc(rows):
+def loc(rows: list[tuple[str, float, float]]) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "time": pd.to_datetime([r[0] for r in rows], utc=True),
@@ -19,7 +24,7 @@ def loc(rows):
     )
 
 
-def test_configured_location_names_a_nearby_position_and_others_are_clustered():
+def test_configured_location_names_a_nearby_position_and_others_are_clustered() -> None:
     near_home = (HOME[0] + 0.0003, HOME[1])  # ~33 m
     df = loc(
         [
@@ -35,18 +40,18 @@ def test_configured_location_names_a_nearby_position_and_others_are_clustered():
     assert places["Home"] == HOME  # configured coordinates win
 
 
-def test_position_outside_the_radius_is_not_home():
+def test_position_outside_the_radius_is_not_home() -> None:
     df = loc([("2026-11-10 08:00", HOME[0] + 0.002, HOME[1])])  # ~220 m
     pos, _, _ = path.label_positions(df, CFG)
     assert list(pos["place"]) == ["Place 1"]
 
 
-def test_no_positions_gives_no_places():
+def test_no_positions_gives_no_places() -> None:
     pos, places, _ = path.label_positions(pd.DataFrame(), CFG)
     assert pos.empty and places == {}
 
 
-def trips(rows):
+def trips(rows: list[tuple[Any, ...]]) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "start": pd.to_datetime([r[0] for r in rows], utc=True),
@@ -56,7 +61,7 @@ def trips(rows):
     )
 
 
-def test_stops_use_the_position_before_the_start_and_after_the_end():
+def test_stops_use_the_position_before_the_start_and_after_the_end() -> None:
     df = loc([("2026-11-10 07:00", *HOME), ("2026-11-10 09:00", *FAR), ("2026-11-10 18:30", *HOME)])
     pos, _, _ = path.label_positions(df, CFG)
     t = path.stops(
@@ -67,7 +72,7 @@ def test_stops_use_the_position_before_the_start_and_after_the_end():
     assert len(path.drawable(t)) == 2
 
 
-def test_a_trip_without_a_later_position_is_kept_but_not_drawn():
+def test_a_trip_without_a_later_position_is_kept_but_not_drawn() -> None:
     df = loc([("2026-11-10 07:00", *HOME)])
     pos, _, _ = path.label_positions(df, CFG)
     t = path.stops(trips([("2026-11-10 08:00", "2026-11-10 08:30", 20.0)]), pos)
@@ -75,7 +80,7 @@ def test_a_trip_without_a_later_position_is_kept_but_not_drawn():
     assert path.drawable(t).empty
 
 
-def test_the_destination_must_come_before_the_next_trip_starts():
+def test_the_destination_must_come_before_the_next_trip_starts() -> None:
     df = loc([("2026-11-10 07:00", *HOME), ("2026-11-10 12:00", *FAR)])
     pos, _, _ = path.label_positions(df, CFG)
     t = path.stops(
@@ -85,7 +90,7 @@ def test_the_destination_must_come_before_the_next_trip_starts():
     assert list(t["frm"]) == ["Home", "Home"]
 
 
-def test_a_round_trip_is_not_drawn_and_unknown_stays_do_not_break_the_timeline():
+def test_a_round_trip_is_not_drawn_and_unknown_stays_do_not_break_the_timeline() -> None:
     df = loc([("2026-11-10 07:00", *HOME), ("2026-11-10 09:00", *HOME)])
     pos, _, _ = path.label_positions(df, CFG)
     t = path.stops(trips([("2026-11-10 08:00", "2026-11-10 08:30", 3.0)]), pos)
@@ -94,7 +99,7 @@ def test_a_round_trip_is_not_drawn_and_unknown_stays_do_not_break_the_timeline()
     assert set(rows["kind"]) == {"Stay", "Driving"}
 
 
-def test_day_range_keeps_calendar_days_across_the_daylight_saving_change():
+def test_day_range_keeps_calendar_days_across_the_daylight_saving_change() -> None:
     today = pd.Timestamp("2026-11-17 13:00", tz="Europe/Stockholm").normalize()  # DST ended on 25 Oct
     first = pd.Timestamp("2026-10-01", tz="Europe/Stockholm")
     days = path.day_range(first, today, 30)
@@ -103,7 +108,7 @@ def test_day_range_keeps_calendar_days_across_the_daylight_saving_change():
     assert path.day_range(today, today, 30) == [today]  # not before the first trip
 
 
-def test_a_saved_label_names_a_grouped_place_and_never_a_configured_one():
+def test_a_saved_label_names_a_grouped_place_and_never_a_configured_one() -> None:
     df = loc([("2026-11-10 09:00", *FAR), ("2026-11-11 09:00", *FAR), ("2026-11-12 09:00", 58.5, 12.5)])
     seed = path.seed_key(*FAR)
     pos, places, seeds = path.label_positions(df, CFG, {seed: "Gym"})
@@ -112,7 +117,7 @@ def test_a_saved_label_names_a_grouped_place_and_never_a_configured_one():
     assert "Gym" in places and "Place 1" not in places
 
 
-def test_a_label_that_clashes_with_another_name_is_made_unique():
+def test_a_label_that_clashes_with_another_name_is_made_unique() -> None:
     df = loc([("2026-11-10 09:00", *HOME), ("2026-11-10 10:00", *FAR), ("2026-11-10 11:00", 58.5, 12.5)])
     saved = {path.seed_key(*FAR): "Home", path.seed_key(58.5, 12.5): "Home"}  # "Home" is a configured name
     pos, places, seeds = path.label_positions(df, CFG, saved)
@@ -120,7 +125,7 @@ def test_a_label_that_clashes_with_another_name_is_made_unique():
     assert len(set(seeds)) == 2
 
 
-def test_the_seed_key_survives_new_readings_and_a_changing_rank():
+def test_the_seed_key_survives_new_readings_and_a_changing_rank() -> None:
     first = loc([("2026-11-10 09:00", *FAR), ("2026-11-10 10:00", 58.5, 12.5)])
     seed = path.seed_key(*FAR)
     _, _, before = path.label_positions(first, CFG)
@@ -133,7 +138,7 @@ def test_the_seed_key_survives_new_readings_and_a_changing_rank():
     assert before["Place 1"] == seed and after["Place 2"] == seed  # the number moved, the key did not
 
 
-def test_places_do_not_count_time_before_the_first_data():
+def test_places_do_not_count_time_before_the_first_data() -> None:
     df = loc([("2026-11-10 07:00", *HOME), ("2026-11-10 09:00", *HOME)])
     pos, _, _ = path.label_positions(df, CFG)
     t = path.stops(trips([("2026-11-10 08:00", "2026-11-10 08:30", 3.0)]), pos)
@@ -142,7 +147,7 @@ def test_places_do_not_count_time_before_the_first_data():
     assert table["time there (h)"].sum() == 4  # 07:00-08:00 and 08:30-12:00, not 30 days
 
 
-def test_label_positions_matches_wider_location_when_closer_location_has_smaller_radius():
+def test_label_positions_matches_wider_location_when_closer_location_has_smaller_radius() -> None:
     campus = (57.7000, 11.9000)
     garage = (57.7005, 11.9000)  # ~56 m from Campus
     point = (57.7010, 11.9000)  # ~56 m from Garage (>30 m), ~111 m from Campus (<=200 m)
@@ -154,12 +159,12 @@ def test_label_positions_matches_wider_location_when_closer_location_has_smaller
     }
     df = loc([("2026-11-10 08:00", *point)])
     pos, places, _ = path.label_positions(df, cfg)
-    assert config.match(cfg, *point)["name"] == "Campus"
+    assert (m := config.match(cfg, *point)) and m["name"] == "Campus"
     assert list(pos["place"]) == ["Campus"]
     assert places == {"Campus": campus}
 
 
-def test_trail_figure_hides_slider_current_value():
+def test_trail_figure_hides_slider_current_value() -> None:
     df = loc([("2026-11-10 07:00", *HOME), ("2026-11-10 09:00", *FAR)])
     pos, places, _ = path.label_positions(df, CFG)
     t = path.stops(trips([("2026-11-10 08:00", "2026-11-10 08:30", 20.0)]), pos)
@@ -169,13 +174,13 @@ def test_trail_figure_hides_slider_current_value():
 
 
 @pytest.fixture
-def db(tmp_path):
+def db(tmp_path: Path) -> Iterator[sqlite3.Connection]:
     d = collect.connect(str(tmp_path / "t.db"))
     yield d
     d.close()
 
 
-def test_a_label_can_be_set_replaced_and_cleared(db):
+def test_a_label_can_be_set_replaced_and_cleared(db: sqlite3.Connection) -> None:
     assert path.load_labels(db) == {}
     path.set_label(db, "57.7000,11.9000", "  Gym  ")
     path.set_label(db, "57.8000,12.1000", "Parents")
@@ -185,7 +190,7 @@ def test_a_label_can_be_set_replaced_and_cleared(db):
     assert path.load_labels(db) == {"57.8000,12.1000": "Parents"}
 
 
-def test_an_empty_or_too_long_label_is_refused(db):
+def test_an_empty_or_too_long_label_is_refused(db: sqlite3.Connection) -> None:
     for bad in ("", "   ", "x" * (path.LABEL_MAX_LEN + 1)):
         with pytest.raises(ValueError):
             path.set_label(db, "57.7000,11.9000", bad)

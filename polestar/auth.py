@@ -11,8 +11,11 @@ view the dashboard; admins may edit costs, place labels, reports, and users."""
 import datetime as dt
 import json
 import os
+import sqlite3
 import tempfile
+from collections.abc import Mapping
 from contextlib import closing
+from typing import Any
 
 from . import config
 from .collect import connect
@@ -21,11 +24,11 @@ MAX_EMAIL = 254
 OIDC_KEYS = ("redirect_uri", "cookie_secret", "client_id", "client_secret", "server_metadata_url")
 
 
-def normalize_email(email):
+def normalize_email(email: str | None) -> str:
     return str(email or "").strip().lower()
 
 
-def validate_email(email):
+def validate_email(email: str | None) -> str:
     norm = normalize_email(email)
     if not norm:
         raise ValueError("Enter an email address.")
@@ -47,7 +50,7 @@ def validate_email(email):
     return norm
 
 
-def configured():
+def configured() -> bool:
     """True when OIDC `[auth]` is fully configured in Streamlit's runtime secrets."""
     from streamlit.auth_util import get_secrets_auth_section
 
@@ -55,14 +58,14 @@ def configured():
     return bool(sec) and all(sec.get(k) for k in OIDC_KEYS)
 
 
-def oidc_config(cfg=None):
+def oidc_config(cfg: config.Config | None = None) -> dict[str, str] | None:
     """The OIDC settings as a dict when all of OIDC_KEYS are set, else None (fail closed)."""
     acfg = (cfg if cfg is not None else config.load())["auth"]
     values = {k: acfg.get(k) for k in OIDC_KEYS}
     return values if all(values.values()) else None
 
 
-def render_streamlit_secrets(cfg=None):
+def render_streamlit_secrets(cfg: config.Config | None = None) -> str:
     """Streamlit secrets TOML with only the `[auth]` OIDC table (empty when not fully configured)."""
     oidc = oidc_config(cfg)
     if oidc is None:
@@ -70,7 +73,7 @@ def render_streamlit_secrets(cfg=None):
     return "[auth]\n" + "".join(f"{k} = {json.dumps(oidc[k], ensure_ascii=False)}\n" for k in OIDC_KEYS)
 
 
-def write_streamlit_secrets(cfg=None, directory=None):
+def write_streamlit_secrets(cfg: config.Config | None = None, directory: str | os.PathLike[str] | None = None) -> str:
     """Write the rendered secrets to a private (0600) temp file and return its path."""
     fd, path = tempfile.mkstemp(prefix="polestar-streamlit-secrets-", suffix=".toml", dir=directory)
     try:
@@ -83,26 +86,25 @@ def write_streamlit_secrets(cfg=None, directory=None):
     return path
 
 
-def bootstrap_admins(cfg=None):
+def bootstrap_admins(cfg: config.Config | None = None) -> frozenset[str]:
     return frozenset((cfg or config.load())["auth"]["admins"])
 
 
-def _default_user():
+def _default_user() -> Mapping[str, Any]:
     import streamlit as st
 
     return st.user
 
 
-def current_user(user=None):
+def current_user(user: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
     u = _default_user() if user is None else user
     if not u.get("is_logged_in"):
         return None
-    if hasattr(u, "to_dict"):
-        return dict(u.to_dict())
-    return dict(u)
+    to_dict = getattr(u, "to_dict", None)  # st.user has it; tests pass plain dicts
+    return dict(to_dict() if to_dict else u)
 
 
-def user_email(user=None):
+def user_email(user: Mapping[str, Any] | None = None) -> str | None:
     """Normalized email of the signed-in user, or None if logged out, missing, or unverified.
 
     Rejects an explicit `email_verified=False`, while allowing omitted `email_verified`
@@ -118,7 +120,7 @@ def user_email(user=None):
     return None
 
 
-def display_name(user=None):
+def display_name(user: Mapping[str, Any] | None = None) -> str:
     u = current_user(user)
     if not u:
         return ""
@@ -129,12 +131,12 @@ def display_name(user=None):
     return ""
 
 
-def list_users(db):
+def list_users(db: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = db.execute("SELECT email, is_admin, added_at FROM users ORDER BY is_admin DESC, email ASC").fetchall()
     return [{"email": r[0], "is_admin": bool(r[1]), "added_at": r[2]} for r in rows]
 
 
-def get_user(db, email):
+def get_user(db: sqlite3.Connection, email: str | None) -> dict[str, Any] | None:
     norm = normalize_email(email)
     row = db.execute("SELECT email, is_admin, added_at FROM users WHERE email = ?", (norm,)).fetchone()
     if row is None:
@@ -142,7 +144,13 @@ def get_user(db, email):
     return {"email": row[0], "is_admin": bool(row[1]), "added_at": row[2]}
 
 
-def upsert_user(db, email, is_admin=False, actor_email=None, cfg=None):
+def upsert_user(
+    db: sqlite3.Connection,
+    email: str | None,
+    is_admin: bool = False,
+    actor_email: str | None = None,
+    cfg: config.Config | None = None,
+) -> str:
     norm = validate_email(email)
     if norm in bootstrap_admins(cfg):
         raise ValueError(f"{norm} is already a bootstrap admin in config.")
@@ -158,7 +166,9 @@ def upsert_user(db, email, is_admin=False, actor_email=None, cfg=None):
     return norm
 
 
-def remove_user(db, email, actor_email=None, cfg=None):
+def remove_user(
+    db: sqlite3.Connection, email: str | None, actor_email: str | None = None, cfg: config.Config | None = None
+) -> None:
     norm = normalize_email(email)
     if norm in bootstrap_admins(cfg):
         raise ValueError("Bootstrap admins are managed in config and cannot be removed here.")
@@ -168,7 +178,9 @@ def remove_user(db, email, actor_email=None, cfg=None):
     db.commit()
 
 
-def current_role(db_path, user=None, cfg=None):
+def current_role(
+    db_path: str | os.PathLike[str], user: Mapping[str, Any] | None = None, cfg: config.Config | None = None
+) -> str | None:
     if not configured():
         return None
     email = user_email(user)
@@ -185,9 +197,13 @@ def current_role(db_path, user=None, cfg=None):
         return "admin" if row["is_admin"] else "viewer"
 
 
-def can_view(db_path, user=None, cfg=None):
+def can_view(
+    db_path: str | os.PathLike[str], user: Mapping[str, Any] | None = None, cfg: config.Config | None = None
+) -> bool:
     return current_role(db_path, user=user, cfg=cfg) in ("viewer", "admin")
 
 
-def can_edit(db_path, user=None, cfg=None):
+def can_edit(
+    db_path: str | os.PathLike[str], user: Mapping[str, Any] | None = None, cfg: config.Config | None = None
+) -> bool:
     return current_role(db_path, user=user, cfg=cfg) == "admin"

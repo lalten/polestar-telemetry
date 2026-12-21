@@ -7,7 +7,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, TypeVar
 
 import httpx
 
@@ -18,13 +20,16 @@ DB_PATH = Path("/data/telemetry.db")
 BACKUP_DIR = Path("/data/backups")
 
 
-def mock_requests():
+T = TypeVar("T")
+
+
+def mock_requests() -> list[dict[str, Any]]:
     r = httpx.get(f"{MOCK_URL}/_mock/requests", timeout=5)
     r.raise_for_status()
     return r.json()
 
 
-def wait_until(predicate, desc, timeout=30):
+def wait_until(predicate: Callable[[], T | None], desc: str, timeout: float = 30) -> T:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         val = predicate()
@@ -42,7 +47,7 @@ print("OK: app health")
 avail_path = f"/v1/vehicles/{VIN}/telemetry/availability"
 
 
-def two_polls():
+def two_polls() -> list[dict[str, Any]] | None:
     reqs = mock_requests()
     return reqs if sum(1 for r in reqs if r["path"] == avail_path) >= 2 else None
 
@@ -151,7 +156,7 @@ finally:
 reset_at = time.time()
 
 
-def recovered():
+def recovered() -> bool:
     with sqlite3.connect(DB_PATH) as db:
         row = db.execute("SELECT last_ok FROM poll_status WHERE id = 1").fetchone()
     return row is not None and row[0] >= reset_at

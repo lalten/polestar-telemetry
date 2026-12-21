@@ -1,6 +1,8 @@
 """Admin-only Settings tab for configuring Polestar telemetry from the dashboard."""
 
+from collections.abc import Iterable, Sequence
 from contextlib import closing
+from typing import Any
 from zoneinfo import available_timezones
 
 import streamlit as st
@@ -38,7 +40,7 @@ CARSTATSVIEWER_SECRET_FIELDS = (
 )
 
 
-def _notice(key="settings_notice"):
+def _notice(key: str = "settings_notice") -> None:
     notice = st.session_state.pop(key, None)
     if not notice:
         return
@@ -51,14 +53,20 @@ def _notice(key="settings_notice"):
         st.info(msg, icon=":material/info:")
 
 
-def _override_label(keys, overrides):
+def _override_label(keys: Sequence[str], overrides: dict[str, Any]) -> str:
     active = [k for k in keys if k in overrides]
     if active:
         return f"UI overrides active ({len(active)}/{len(keys)}): {', '.join(f'`{k}`' for k in active)}"
     return "Using environment / config.toml / built-in defaults."
 
 
-def _save(db_path, items, label, clear_widget_keys=(), reset_loc_draft=False):
+def _save(
+    db_path: str,
+    items: dict[str, Any],
+    label: str,
+    clear_widget_keys: Sequence[str] = (),
+    reset_loc_draft: bool = False,
+) -> None:
     if not auth.can_edit(db_path):
         st.error("Admin access is required to change settings.", icon=":material/lock:")
         return
@@ -77,7 +85,7 @@ def _save(db_path, items, label, clear_widget_keys=(), reset_loc_draft=False):
     st.rerun()
 
 
-def _reset(db_path, keys, label):
+def _reset(db_path: str, keys: Iterable[str], label: str) -> None:
     if not auth.can_edit(db_path):
         st.error("Admin access is required to change settings.", icon=":material/lock:")
         return
@@ -92,7 +100,7 @@ def _reset(db_path, keys, label):
     st.rerun()
 
 
-def _daily_requests_caption(idle_s, active_s):
+def _daily_requests_caption(idle_s: float, active_s: float) -> None:
     idle_rate = REQUESTS_PER_CYCLE * (3600 / idle_s)
     active_rate = REQUESTS_PER_CYCLE * (3600 / active_s)
     typical = 4 * active_rate + 20 * idle_rate
@@ -115,7 +123,7 @@ def _daily_requests_caption(idle_s, active_s):
         st.caption(msg)
 
 
-def _render_general(db_path, cfg, overrides, vins):
+def _render_general(db_path: str, cfg: config.Config, overrides: dict[str, Any], vins: Sequence[str]) -> None:
     st.subheader("General & vehicle")
     tz_options = sorted(available_timezones())
     cur_tz = cfg["timezone"]
@@ -165,7 +173,7 @@ def _render_general(db_path, cfg, overrides, vins):
             _reset(db_path, GENERAL_KEYS, "general settings")
 
 
-def _render_polling(db_path, cfg, base_cfg, overrides):
+def _render_polling(db_path: str, cfg: config.Config, base_cfg: config.Config, overrides: dict[str, Any]) -> None:
     st.subheader("Polling, alerts & backups")
     with st.form("settings_polling", border=True):
         c1, c2 = st.columns(2)
@@ -239,7 +247,7 @@ def _render_polling(db_path, cfg, base_cfg, overrides):
             _reset(db_path, POLL_KEYS, "polling, alert & backup settings")
 
 
-def _render_thresholds(db_path, cfg, overrides):
+def _render_thresholds(db_path: str, cfg: config.Config, overrides: dict[str, Any]) -> None:
     st.subheader("Thresholds & CO₂")
     with st.form("settings_thresholds", border=True):
         c1, c2 = st.columns(2)
@@ -312,7 +320,7 @@ def _render_thresholds(db_path, cfg, overrides):
             _reset(db_path, THRESHOLD_KEYS, "threshold & CO₂ settings")
 
 
-def _render_reports(db_path, cfg, overrides):
+def _render_reports(db_path: str, cfg: config.Config, overrides: dict[str, Any]) -> None:
     st.subheader("Reports")
     rcfg = cfg["report"]
     provider_options = ["", *report.PROVIDERS.keys()]
@@ -368,7 +376,7 @@ def _render_reports(db_path, cfg, overrides):
             _reset(db_path, REPORT_KEYS, "report settings")
 
 
-def _secret_status(key, overrides, base_value):
+def _secret_status(key: str, overrides: dict[str, Any], base_value: object) -> str:
     if key in overrides:
         return ":material/check_circle: Set in UI"
     if base_value:
@@ -376,7 +384,9 @@ def _secret_status(key, overrides, base_value):
     return ":material/radio_button_unchecked: Not set"
 
 
-def _render_secret_clear_buttons(db_path, fields, overrides):
+def _render_secret_clear_buttons(
+    db_path: str, fields: Sequence[tuple[str, str, str]], overrides: dict[str, Any]
+) -> None:
     present = [(key, label) for key, label, _ in fields if key in overrides]
     if not present:
         return
@@ -386,7 +396,7 @@ def _render_secret_clear_buttons(db_path, fields, overrides):
             _reset(db_path, (key,), label)
 
 
-def _render_credentials(db_path, cfg, base_cfg, overrides):
+def _render_credentials(db_path: str, cfg: config.Config, base_cfg: config.Config, overrides: dict[str, Any]) -> None:
     for widget_key in st.session_state.pop("settings_clear_secret_keys", ()):
         st.session_state[widget_key] = ""
     st.subheader("Credentials & integrations")
@@ -517,7 +527,7 @@ def _render_credentials(db_path, cfg, base_cfg, overrides):
     _render_secret_clear_buttons(db_path, CARSTATSVIEWER_SECRET_FIELDS, overrides)
 
 
-def _empty_loc_draft():
+def _empty_loc_draft() -> dict[str, Any]:
     return {
         "name": "",
         "lat": 0.0,
@@ -529,7 +539,7 @@ def _empty_loc_draft():
     }
 
 
-def _tariff_summary(loc):
+def _tariff_summary(loc: dict[str, Any]) -> str:
     tariffs = loc.get("tariff") or []
     if not tariffs:
         return ""
@@ -540,7 +550,7 @@ def _tariff_summary(loc):
     return " · Tariffs: " + "; ".join(parts)
 
 
-def _sync_loc_draft(draft, nonce):
+def _sync_loc_draft(draft: dict[str, Any], nonce: int) -> dict[str, Any]:
     tariffs = []
     for idx, t in enumerate(draft["tariff"]):
         tariffs.append(
@@ -562,7 +572,7 @@ def _sync_loc_draft(draft, nonce):
     }
 
 
-def _draft_to_location(draft):
+def _draft_to_location(draft: dict[str, Any]) -> dict[str, Any]:
     item = {
         "name": draft["name"],
         "lat": float(draft["lat"]),
@@ -585,13 +595,15 @@ def _draft_to_location(draft):
     return item
 
 
-def _bump_loc_draft(draft, edit_index=None):
+def _bump_loc_draft(draft: dict[str, Any], edit_index: int | None = None) -> None:
     st.session_state["loc_draft"] = draft
     st.session_state["loc_edit_index"] = edit_index
     st.session_state["loc_draft_nonce"] = st.session_state.get("loc_draft_nonce", 0) + 1
 
 
-def _render_locations(db_path, cfg, overrides, coord_presets):
+def _render_locations(
+    db_path: str, cfg: config.Config, overrides: dict[str, Any], coord_presets: Sequence[tuple[str, float, float]]
+) -> None:
     if st.session_state.pop("settings_reset_loc_draft", False):
         _bump_loc_draft(_empty_loc_draft(), edit_index=None)
     st.subheader("Locations & pricing")
@@ -795,7 +807,14 @@ def _render_locations(db_path, cfg, overrides, coord_presets):
             st.rerun()
 
 
-def render(db_path, cfg, base_cfg, overrides, vins=(), coord_presets=()):
+def render(
+    db_path: str,
+    cfg: config.Config,
+    base_cfg: config.Config,
+    overrides: dict[str, Any],
+    vins: Sequence[str] = (),
+    coord_presets: Sequence[tuple[str, float, float]] = (),
+) -> None:
     """Render the admin-only Settings tab."""
     _notice()
     st.caption(

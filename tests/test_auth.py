@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -6,14 +8,14 @@ from polestar import auth, collect, stats
 
 
 @pytest.fixture
-def db_path(tmp_path):
+def db_path(tmp_path: Path) -> str:
     path = str(tmp_path / "telemetry.db")
     with collect.connect(path):
         pass
     return path
 
 
-def test_normalize_and_validate_email():
+def test_normalize_and_validate_email() -> None:
     assert auth.normalize_email("  Alice@Example.COM ") == "alice@example.com"
     assert auth.validate_email("  Alice@Example.COM ") == "alice@example.com"
     for bad in (
@@ -33,7 +35,7 @@ def test_normalize_and_validate_email():
             auth.validate_email(bad)
 
 
-def test_user_email_checks_login_and_email_verified():
+def test_user_email_checks_login_and_email_verified() -> None:
     assert auth.user_email({}) is None
     assert auth.user_email({"is_logged_in": False, "email": "a@example.com"}) is None
     assert auth.user_email({"is_logged_in": True}) is None
@@ -47,7 +49,7 @@ def test_user_email_checks_login_and_email_verified():
     assert auth.user_email({"is_logged_in": True, "email": "Alice@Example.COM"}) == "alice@example.com"
 
 
-def test_display_name_fallback_order():
+def test_display_name_fallback_order() -> None:
     assert auth.display_name({"is_logged_in": False, "name": "Alice"}) == ""
     assert (
         auth.display_name(
@@ -73,16 +75,16 @@ def test_display_name_fallback_order():
     assert auth.display_name({"is_logged_in": True, "sub": "1"}) == "1"
 
 
-def test_users_crud_and_role_update_preserves_added_at(db_path):
+def test_users_crud_and_role_update_preserves_added_at(db_path: str) -> None:
     cfg = {"auth": {"admins": ["owner@example.com"]}}
     with collect.connect(db_path) as db:
         assert auth.upsert_user(db, " Bob@Example.com ", is_admin=False, cfg=cfg) == "bob@example.com"
         assert auth.upsert_user(db, "alice@example.com", is_admin=True, cfg=cfg) == "alice@example.com"
         first = auth.get_user(db, "BOB@example.com")
-        assert first["is_admin"] is False
+        assert first is not None and first["is_admin"] is False
         auth.upsert_user(db, "bob@example.com", is_admin=True, cfg=cfg)
         updated = auth.get_user(db, "bob@example.com")
-        assert updated["is_admin"] is True and updated["added_at"] == first["added_at"]
+        assert updated is not None and updated["is_admin"] is True and updated["added_at"] == first["added_at"]
         assert [u["email"] for u in auth.list_users(db)] == ["alice@example.com", "bob@example.com"]
         auth.upsert_user(db, "bob@example.com", is_admin=False, cfg=cfg)
         assert [u["email"] for u in auth.list_users(db)] == ["alice@example.com", "bob@example.com"]
@@ -90,7 +92,7 @@ def test_users_crud_and_role_update_preserves_added_at(db_path):
         assert auth.get_user(db, "bob@example.com") is None
 
 
-def test_bootstrap_and_self_guardrails(db_path):
+def test_bootstrap_and_self_guardrails(db_path: str) -> None:
     cfg = {"auth": {"admins": ["owner@example.com"]}}
     with collect.connect(db_path) as db:
         with pytest.raises(ValueError, match="bootstrap admin"):
@@ -109,7 +111,7 @@ def test_bootstrap_and_self_guardrails(db_path):
         )
 
 
-def test_can_view_and_can_edit_unconfigured_fails_closed(db_path, monkeypatch):
+def test_can_view_and_can_edit_unconfigured_fails_closed(db_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(auth, "configured", lambda: False)
     owner = {"is_logged_in": True, "email": "owner@example.com", "email_verified": True}
     cfg = {"auth": {"admins": ["owner@example.com"]}}
@@ -118,7 +120,7 @@ def test_can_view_and_can_edit_unconfigured_fails_closed(db_path, monkeypatch):
     assert auth.can_edit(db_path, user=owner, cfg=cfg) is False
 
 
-def test_can_view_and_can_edit_configured(db_path, tmp_path, monkeypatch):
+def test_can_view_and_can_edit_configured(db_path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(auth, "configured", lambda: True)
     cfg = {"auth": {"admins": ["owner@example.com"]}}
     missing = str(tmp_path / "does-not-exist.db")
@@ -156,7 +158,7 @@ def test_can_view_and_can_edit_configured(db_path, tmp_path, monkeypatch):
     assert auth.can_view(db_path, user=viewer, cfg=cfg) is False
 
 
-def test_stats_summary_excludes_user_emails(db_path, tmp_path, monkeypatch):
+def test_stats_summary_excludes_user_emails(db_path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
     secret_email = "private-driver@example.com"
     with collect.connect(db_path) as db:
@@ -184,7 +186,7 @@ server_metadata_url = "https://idp.example/.well-known/openid-configuration"
 
 
 @pytest.fixture
-def oidc_env(tmp_path, monkeypatch):
+def oidc_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point config at a missing file and clear AUTH_* so the real .env / config.toml never leak in."""
     monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
     for var in OIDC_ENV:
@@ -192,7 +194,7 @@ def oidc_env(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_configured_requires_every_oidc_key(monkeypatch):
+def test_configured_requires_every_oidc_key(monkeypatch: pytest.MonkeyPatch) -> None:
     import streamlit.auth_util as au
 
     full = {k: "x" for k in auth.OIDC_KEYS}
@@ -206,7 +208,9 @@ def test_configured_requires_every_oidc_key(monkeypatch):
         assert auth.configured() is expected
 
 
-def test_unconfigured_or_partial_oidc_writes_an_empty_private_file(oidc_env, monkeypatch):
+def test_unconfigured_or_partial_oidc_writes_an_empty_private_file(
+    oidc_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import stat
 
     assert auth.oidc_config() is None and auth.render_streamlit_secrets() == ""
@@ -220,7 +224,9 @@ def test_unconfigured_or_partial_oidc_writes_an_empty_private_file(oidc_env, mon
         os.unlink(path)
 
 
-def test_streamlit_secrets_from_toml_contain_only_the_oidc_table(oidc_env, monkeypatch):
+def test_streamlit_secrets_from_toml_contain_only_the_oidc_table(
+    oidc_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import stat
     import tomllib
 
@@ -244,7 +250,7 @@ def test_streamlit_secrets_from_toml_contain_only_the_oidc_table(oidc_env, monke
     }
 
 
-def test_env_overrides_toml_and_special_characters_survive(oidc_env, monkeypatch):
+def test_env_overrides_toml_and_special_characters_survive(oidc_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tomllib
 
     cfg = oidc_env / "c.toml"
@@ -257,7 +263,9 @@ def test_env_overrides_toml_and_special_characters_survive(oidc_env, monkeypatch
     assert parsed["auth"]["client_id"] == "toml-client"
 
 
-def test_serve_runs_streamlit_with_the_temp_secrets_and_cleans_up(oidc_env, monkeypatch):
+def test_serve_runs_streamlit_with_the_temp_secrets_and_cleans_up(
+    oidc_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import stat
 
     from polestar import serve
@@ -271,17 +279,17 @@ def test_serve_runs_streamlit_with_the_temp_secrets_and_cleans_up(oidc_env, monk
     class FakeProc:
         returncode = 0
 
-        def __init__(self, cmd):
+        def __init__(self, cmd: list[str]) -> None:
             seen["cmd"] = cmd
             path = next(a for a in cmd if a.startswith("--secrets.files=")).split("=", 1)[1]
             seen["path"] = path
             seen["mode"] = stat.S_IMODE(os.stat(path).st_mode)
             seen["content"] = open(path).read()
 
-        def poll(self):
+        def poll(self) -> int:
             return self.returncode
 
-        def wait(self):
+        def wait(self) -> int:
             return self.returncode
 
     monkeypatch.setattr(serve.subprocess, "Popen", FakeProc)
@@ -291,7 +299,7 @@ def test_serve_runs_streamlit_with_the_temp_secrets_and_cleans_up(oidc_env, monk
     assert seen["mode"] == 0o600 and seen["content"] == auth.render_streamlit_secrets()
     assert not os.path.exists(seen["path"])
 
-    def boom(cmd):
+    def boom(cmd: list[str]) -> Never:
         seen["path"] = cmd[5].split("=", 1)[1]
         raise OSError("cannot start")
 

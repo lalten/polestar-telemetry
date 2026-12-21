@@ -12,7 +12,7 @@ from tests import synthetic_db
 
 
 @pytest.fixture
-def demo_db(tmp_path):
+def demo_db(tmp_path: Path) -> str:
     db_path = str(tmp_path / "demo.db")
     with collect.connect(db_path) as db:
         for _, domain, payload in sorted(synthetic_db.build(time.time() - 120), key=lambda e: e[0]):
@@ -22,7 +22,7 @@ def demo_db(tmp_path):
 
 
 @pytest.fixture
-def app(demo_db, monkeypatch):
+def app(demo_db: str, monkeypatch: pytest.MonkeyPatch) -> AppTest:
     monkeypatch.setattr(collect, "DB_PATH", demo_db)
     monkeypatch.setenv("CONFIG_PATH", str(Path(__file__).parent / "synthetic_config.toml"))
     monkeypatch.setenv("AUTH_ADMINS", "owner@example.com")
@@ -66,7 +66,7 @@ def app(demo_db, monkeypatch):
     return at
 
 
-def test_viewer_does_not_see_settings_tab(app, demo_db):
+def test_viewer_does_not_see_settings_tab(app: AppTest, demo_db: str) -> None:
     with collect.connect(demo_db) as db:
         auth.upsert_user(db, "viewer@example.com", is_admin=False, cfg={"auth": {"admins": ["owner@example.com"]}})
     app.user = {"is_logged_in": True, "email": "viewer@example.com", "email_verified": True}
@@ -77,7 +77,7 @@ def test_viewer_does_not_see_settings_tab(app, demo_db):
     assert not [b for b in at.button if b.label.startswith("Save ")]
 
 
-def test_admin_can_save_and_reset_general_polling_thresholds_reports(app, demo_db):
+def test_admin_can_save_and_reset_general_polling_thresholds_reports(app: AppTest, demo_db: str) -> None:
     at = app.run()
     assert not at.exception
     assert [t.label for t in at.tabs][-2:] == ["Users", "Settings"]
@@ -148,7 +148,9 @@ def test_admin_can_save_and_reset_general_polling_thresholds_reports(app, demo_d
     assert "timezone" not in ov and "battery_kwh" not in ov and "polestar.vin" not in ov
 
 
-def test_admin_can_set_and_clear_secrets_without_echoing_them(app, demo_db, monkeypatch):
+def test_admin_can_set_and_clear_secrets_without_echoing_them(
+    app: AppTest, demo_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("POLESTAR_APP_ID", "env-app-id")
     at = app.run()
     assert not at.exception
@@ -211,7 +213,7 @@ def test_admin_can_set_and_clear_secrets_without_echoing_them(app, demo_db, monk
     assert config.load()["polestar"]["secret"] is None
 
 
-def test_admin_can_manage_locations_tariffs_and_default_price(app, demo_db):
+def test_admin_can_manage_locations_tariffs_and_default_price(app: AppTest, demo_db: str) -> None:
     at = app.run()
     assert not at.exception
 
