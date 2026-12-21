@@ -8,7 +8,7 @@ import streamlit as st
 import streamlit.testing.v1.local_script_runner as lsr
 from streamlit.testing.v1 import AppTest
 
-from polestar import auth, collect, costs, derive, path, report, settings
+from polestar import auth, collect, costs, derive, path, report, settings, webhook
 from tests import synthetic_db
 
 
@@ -92,6 +92,28 @@ def test_battery_capacity_persists_in_settings_not_a_module_global(app, demo_db)
     assert derive.BATTERY_KWH == default
     with collect.connect(demo_db) as db:
         assert settings.load_overrides(db)["battery_kwh"] == 60.0
+
+
+def test_data_tab_shows_webhook_domains(app, demo_db):
+    t = int(time.time() * 1000)
+    body = {"apiVersion": "2.1", "timestamp": t, "speed": 12.5, "drivingPoints": [{"driving_point_epoch_time": t}]}
+    with collect.connect(demo_db) as db:
+        webhook.ingest(db, synthetic_db.VIN, body)
+    st.cache_data.clear()
+    try:
+        at = app.run()
+        assert not at.exception
+        table = next(d.value for d in at.dataframe if "snapshots" in d.value.columns).set_index("domain")
+        assert table.loc[webhook.LIVE, "snapshots"] == table.loc[webhook.POINT, "snapshots"] == 1
+        assert webhook.CHARGE not in table.index  # no rows yet: not listed
+        pick = next(s for s in at.selectbox if s.label == "Latest raw payload")
+        pick.select(webhook.LIVE).run()
+        assert not at.exception
+        assert any('"speed": 12.5' in j.value for j in at.json)
+    finally:
+        with collect.connect(demo_db) as db:
+            db.execute("DELETE FROM snapshots WHERE domain LIKE 'carStatsViewer%'")
+        st.cache_data.clear()
 
 
 def test_unconfigured_oidc_blocks_dashboard(app, monkeypatch):
