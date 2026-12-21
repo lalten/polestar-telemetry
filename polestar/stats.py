@@ -128,7 +128,7 @@ def _num(x: Any, digits: int = 1) -> float | None:
 def _driving(trips: pd.DataFrame) -> dict[str, Any]:
     km = trips["km"].sum() if len(trips) else 0.0
     return {
-        "trips": int(len(trips)),
+        "trips": len(trips),
         "km": _num(km),
         "kwh_per_100km_estimated": _num(derive.avg_consumption(trips)),
         "longest_trip_km": _num(trips["km"].max()) if len(trips) else None,
@@ -146,13 +146,13 @@ def _charging(sessions: pd.DataFrame) -> dict[str, Any]:
         by_loc.append(
             {
                 "name": name,
-                "sessions": int(len(g)),
+                "sessions": len(g),
                 "kwh": _num(g["kwh_from_power"].sum()),
                 "cost_eur": _num(g["cost"].sum(min_count=1), 2),
             }
         )
     return {
-        "sessions": int(len(sessions)),
+        "sessions": len(sessions),
         "kwh": _num(sessions["kwh_from_power"].sum()),
         "cost_eur": _num(sessions["cost"].sum(min_count=1), 2),
         "peak_kw": _num(sessions["peak_kw"].max()),
@@ -228,7 +228,7 @@ def summary(db: sqlite3.Connection, pid: str) -> dict[str, Any]:
         "previous_period_driving": _driving(pt),
         "charging": ch,
         "previous_period_charging": {
-            "sessions": int(len(ps)),
+            "sessions": len(ps),
             "kwh": _num(ps["kwh_from_power"].sum()) if len(ps) else 0.0,
             "cost_eur": _num(ps["cost"].sum(min_count=1), 2) if len(ps) else None,
         },
@@ -241,13 +241,13 @@ def summary(db: sqlite3.Connection, pid: str) -> dict[str, Any]:
         },
         "service": service,
         "air": {
-            "readings": int(len(air_w)),
+            "readings": len(air_w),
             "aqi_avg": _num(air_w["aqi"].mean()) if len(air_w) else None,
             "aqi_max": _num(air_w["aqi"].max(), 0) if len(air_w) else None,
             "pm25_avg": _num(air_w["pm25"].mean()) if len(air_w) else None,
             "pm25_max": _num(air_w["pm25"].max(), 0) if len(air_w) else None,
         },
-        "data_quality": {"battery_events": int(len(batt_w)), "notes": notes},
+        "data_quality": {"battery_events": len(batt_w), "notes": notes},
     }
     if kind in ("quarter", "year"):
         m = insights.monthly(s, t, tz=tz)

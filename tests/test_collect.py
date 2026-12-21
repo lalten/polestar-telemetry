@@ -76,9 +76,9 @@ def test_store_without_event_id_dedupes_on_content_not_on_time(
 
 def test_collect_once_stores_every_domain_and_commits(db: sqlite3.Connection, tmp_path: Path) -> None:
     new = collect.collect_once(FakeClient({}), db)
-    assert new == {d: 1 for d in DOMAINS}
+    assert new == dict.fromkeys(DOMAINS, 1)
     assert count(connect(str(tmp_path / "t.db"))) == len(DOMAINS)  # visible from another connection: committed
-    assert collect.collect_once(FakeClient({}), db) == {d: 0 for d in DOMAINS}  # same events: nothing new
+    assert collect.collect_once(FakeClient({}), db) == dict.fromkeys(DOMAINS, 0)  # same events: nothing new
 
 
 def test_404_is_skipped_silently_and_other_errors_are_logged(

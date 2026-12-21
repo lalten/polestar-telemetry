@@ -197,7 +197,7 @@ def oidc_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_configured_requires_every_oidc_key(monkeypatch: pytest.MonkeyPatch) -> None:
     import streamlit.auth_util as au
 
-    full = {k: "x" for k in auth.OIDC_KEYS}
+    full = dict.fromkeys(auth.OIDC_KEYS, "x")
     for section, expected in (
         ({}, False),
         ({"client_id": "x"}, False),

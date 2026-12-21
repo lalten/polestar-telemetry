@@ -16,8 +16,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from polestar import report, stats  # noqa: E402
-from polestar.collect import connect, store  # noqa: E402
+from polestar import report, stats
+from polestar.collect import connect, store
 
 TZ = ZoneInfo("Europe/Stockholm")
 VIN = "DEMOVIN0000000000"
