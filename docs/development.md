@@ -30,7 +30,7 @@ See [`AGENTS.md`](../AGENTS.md) for coding rules and [Deployment](deployment.md)
 | `polestar/costs.py` | Manual charge costs stored per session |
 | `polestar/theme.py` | Chart styling, CSS and the status chip |
 | `polestar/path.py` | Path tab: parked places, trip stops, trail map, stays timeline |
-| `static/` | Self-hosted Inter font and its licence (`OFL.txt`, must stay next to the font) |
+| `static/` | Self-hosted font and its licence (`OFL.txt`) |
 | `docs/img/` | README screenshots and tour |
 | `.github/workflows/ci.yml`, `.github/dependabot.yml` | Lint, tests and a Docker image build with a health check on every push; dependency update PRs |
 | `LICENSE` | MIT |
