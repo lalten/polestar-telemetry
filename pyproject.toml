@@ -26,8 +26,15 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E9", "F", "I", "B", "UP", "ANN"]
-ignore = ["ANN401"]  # JSON and TOML payloads are Any
+select = ["ANN", "ASYNC", "B", "DTZ", "E9", "F", "I", "PIE", "PLE", "UP"]
+ignore = [
+    "ANN401",  # JSON and TOML payloads are Any
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "DTZ001",  # naive wall-clock times are what tariffs and periods use
+]
 
 [tool.ty.analysis]
 allowed-unresolved-imports = ["playwright.**"]  # only installed in the e2e browser image
