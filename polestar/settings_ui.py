@@ -32,6 +32,10 @@ ALERT_SECRET_FIELDS = (
     ("alerts.heartbeat_url", "Heartbeat URL (Healthchecks.io)", "heartbeat_url"),
     ("alerts.notify_url", "Notify URL (ntfy-style)", "notify_url"),
 )
+CARSTATSVIEWER_SECRET_FIELDS = (
+    ("carstatsviewer.username", "Username", "username"),
+    ("carstatsviewer.password", "Password", "password"),
+)
 
 
 def _notice(key="settings_notice"):
@@ -484,6 +488,33 @@ def _render_credentials(db_path, cfg, base_cfg, overrides):
             else:
                 st.info("No changes entered.", icon=":material/info:")
     _render_secret_clear_buttons(db_path, ALERT_SECRET_FIELDS, overrides)
+
+    with st.form("settings_carstatsviewer", border=True, clear_on_submit=True):
+        st.markdown("**Car Stats Viewer webhook**")
+        st.caption("Basic Auth for the optional webhook service. It answers 503 until both are set.")
+        csv_updates = {}
+        for key, label, field in CARSTATSVIEWER_SECRET_FIELDS:
+            status = _secret_status(key, overrides, base_cfg["carstatsviewer"][field])
+            val = st.text_input(
+                f"{label} — {status}",
+                value="",
+                type="password",
+                key=f"secret_{key}",
+                placeholder="Enter new value to update",
+            )
+            if val.strip():
+                csv_updates[key] = val.strip()
+        if st.form_submit_button("Save webhook credentials", width="stretch"):
+            if csv_updates:
+                _save(
+                    db_path,
+                    csv_updates,
+                    "webhook credentials",
+                    clear_widget_keys=[f"secret_{k}" for k in csv_updates],
+                )
+            else:
+                st.info("No changes entered.", icon=":material/info:")
+    _render_secret_clear_buttons(db_path, CARSTATSVIEWER_SECRET_FIELDS, overrides)
 
 
 def _empty_loc_draft():

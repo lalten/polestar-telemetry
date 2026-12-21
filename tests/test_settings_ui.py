@@ -161,6 +161,7 @@ def test_admin_can_set_and_clear_secrets_without_echoing_them(app, demo_db, monk
     secret_val = "super-secret-polestar-value-123"
     llm_val = "sk-ant-test-secret-456"
     alert_val = "https://ntfy.example.com/private-topic-789"
+    csv_val = "webhook-test-password-012"
 
     at.text_input(key="secret_polestar.secret").set_value(secret_val)
     next(b for b in at.button if b.label == "Save Polestar credentials").click().run()
@@ -174,8 +175,14 @@ def test_admin_can_set_and_clear_secrets_without_echoing_them(app, demo_db, monk
     next(b for b in at.button if b.label == "Save alert URLs").click().run()
     assert not at.exception
 
-    # Effective config picks up all three
+    at.text_input(key="secret_carstatsviewer.username").set_value("car")
+    at.text_input(key="secret_carstatsviewer.password").set_value(csv_val)
+    next(b for b in at.button if b.label == "Save webhook credentials").click().run()
+    assert not at.exception
+
+    # Effective config picks up all four
     cfg = config.load()
+    assert cfg["carstatsviewer"] == {"username": "car", "password": csv_val}
     assert cfg["polestar"]["secret"] == secret_val
     assert cfg["polestar"]["app_id"] == "env-app-id"
     assert cfg["report"]["anthropic_api_key"] == llm_val
@@ -191,6 +198,7 @@ def test_admin_can_set_and_clear_secrets_without_echoing_them(app, demo_db, monk
     assert secret_val not in rendered_text
     assert llm_val not in rendered_text
     assert alert_val not in rendered_text
+    assert csv_val not in rendered_text
     assert "Set in UI" in at.text_input(key="secret_polestar.secret").label
 
     # Submitting blank inputs leaves existing secrets untouched

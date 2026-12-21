@@ -214,6 +214,7 @@ def test_is_secret():
     assert settings.is_secret("polestar.secret") is True
     assert settings.is_secret("report.openai_api_key") is True
     assert settings.is_secret("alerts.notify_url") is True
+    assert settings.is_secret("carstatsviewer.password") is True
     assert settings.is_secret("battery_kwh") is False
     assert settings.is_secret("polestar.m2m_endpoint") is False
 
