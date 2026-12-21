@@ -1,2 +1,5 @@
 # Format Python codebase with ruff (#59)
 ef627cf49b11119c7183ec6fa7c937f1440d3b8d
+
+# Add type annotations to all Python code (#73)
+6398e5eae97c8d9bdfe44d497eec419ef654bd1c
