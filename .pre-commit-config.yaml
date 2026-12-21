@@ -20,6 +20,15 @@ repos:
         args: [--fix]
       - id: ruff-format
 
+  - repo: local
+    hooks:
+      - id: ty
+        name: ty
+        entry: uv run --frozen ty check  # in the project env, so third-party types resolve
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
+
   - repo: https://github.com/astral-sh/uv-pre-commit
     rev: 0.14.0
     hooks:

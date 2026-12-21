@@ -55,6 +55,11 @@ def load(db: sqlite3.Connection, domain: str, vin: str | None = None) -> pd.Data
     return df
 
 
+def numeric(df: pd.DataFrame, col: str) -> pd.Series:
+    """`df[col]` as numbers: NaN where not numeric, or everywhere when the column is missing."""
+    return pd.to_numeric(df[col], errors="coerce") if col in df else pd.Series(float("nan"), index=df.index)
+
+
 def _asof(
     df: pd.DataFrame,
     times: pd.Series,
@@ -248,7 +253,7 @@ def charge_sessions(battery: pd.DataFrame, battery_kwh: float | None = None) -> 
         # We only know when charging began if a non-charging reading precedes it without a long silence.
         partial = first == 0 or bool(charging.iloc[first - 1]) or bool(gap.iloc[first])
         hours = g["time"].diff().dt.total_seconds().fillna(0) / 3600
-        power = pd.to_numeric(g.get("chargingPowerWatts"), errors="coerce").fillna(0) / 1000
+        power = numeric(g, "chargingPowerWatts").fillna(0) / 1000
         kwh_power = float(((power + power.shift().fillna(power)) / 2 * hours).sum())
         soc = pd.to_numeric(g["batteryChargeLevelPercentage"], errors="coerce")
         types = g["chargingType"].dropna() if "chargingType" in g else pd.Series(dtype=str)
@@ -307,7 +312,7 @@ def _tou_cost(readings: pd.DataFrame, loc: dict[str, Any], tz: dt.tzinfo | str) 
     reported power) is split into one-minute steps and priced at the tariff in force at that local time."""
     r = readings.sort_values("time")
     t = r["time"].dt.tz_convert("UTC").tolist()
-    kw = (pd.to_numeric(r.get("chargingPowerWatts"), errors="coerce").fillna(0) / 1000).tolist()
+    kw = (numeric(r, "chargingPowerWatts").fillna(0) / 1000).tolist()
     cost = cheapest = 0.0
     for i in range(len(t) - 1):
         secs = (t[i + 1] - t[i]).total_seconds()
@@ -416,7 +421,7 @@ def air_quality(pre: pd.DataFrame) -> pd.DataFrame:
         {
             "time": _epoch(pre, "measurementDate").fillna(event),
             "aqi": pd.to_numeric(pre["measuredAirQualityIndex"], errors="coerce"),
-            "pm25": pd.to_numeric(pre.get("measuredParticulateMatter25"), errors="coerce"),
+            "pm25": numeric(pre, "measuredParticulateMatter25"),
             "last_cycle": _epoch(pre, "lastCycleCompleted"),
             "cycle_valid": pre.get("lastCycleValid"),
         }

@@ -185,11 +185,7 @@ def summary(db: sqlite3.Connection, pid: str) -> dict[str, Any]:
     t, s = window(start, end)
     pt, ps = window(prev_start, start)
     batt_w = _in(battery, "time", start, end, tz)
-    soc = (
-        pd.to_numeric(batt_w.get("batteryChargeLevelPercentage"), errors="coerce")
-        if not batt_w.empty
-        else pd.Series(dtype=float)
-    )
+    soc = derive.numeric(batt_w, "batteryChargeLevelPercentage")
     drain = derive.idle_drain(batt_w, trips, tz=tz)
     cap = insights.capacity_trend(s)
     rr = insights.real_range(t)

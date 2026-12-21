@@ -71,6 +71,13 @@ def test_charge_session_energy_and_peak() -> None:
     assert abs(r["kwh_from_power"] - (7 + 5)) < 1e-6  # trapezoid: 60-120 @7kW, 120-180 avg(7,3)
 
 
+def test_charge_session_without_power_readings_has_no_power_energy() -> None:
+    ch, idle = "CHARGING_STATUS_V2_CHARGING", "CHARGING_STATUS_V2_IDLE"
+    b = bat([0, 60, 120], [50, 55, 60], [idle, ch, idle]).drop(columns="chargingPowerWatts")
+    s = derive.charge_sessions(b)
+    assert len(s) == 1 and s["kwh_from_power"].iloc[0] == 0 and s["peak_kw"].iloc[0] == 0
+
+
 def test_two_sessions_split_by_idle() -> None:
     st = [
         "CHARGING_STATUS_V2_CHARGING",

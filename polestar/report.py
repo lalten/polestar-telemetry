@@ -341,6 +341,7 @@ def call_llm(
             if not text:
                 raise RuntimeError(f"{provider} API returned an empty response")
             return text
+        raise RuntimeError(f"{provider} API was not called: retries must be at least 1")
     finally:
         if owned:
             client.close()
