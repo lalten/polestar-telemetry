@@ -643,7 +643,7 @@ with tab_charge:
         )
         s = sessions.loc[pick]
         cw = battery[(battery["time"] >= s["start"]) & (battery["time"] <= s["end"])].copy()
-        cw["kw"] = pd.to_numeric(cw.get("chargingPowerWatts"), errors="coerce") / 1000
+        cw["kw"] = derive.numeric(cw, "chargingPowerWatts") / 1000
         st.plotly_chart(
             line_chart(cw, "time", "kw", "Charging power", "kW", mode="lines+markers", step=True), width="stretch"
         )
