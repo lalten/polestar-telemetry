@@ -7,7 +7,7 @@ from zoneinfo import available_timezones
 
 import streamlit as st
 
-from . import auth, config, report, settings
+from . import auth, config, report, settings, views
 from .client import DOMAINS
 from .collect import connect
 
@@ -19,38 +19,25 @@ POLL_KEYS = ("poll.interval", "poll.interval_active", "alerts.stale_hours", "bac
 THRESHOLD_KEYS = ("service.warn_days", "service.warn_km", "air.good", "air.moderate", "co2.g_per_kwh")
 REPORT_KEYS = ("report.enabled", "report.provider", "report.model", "report.base_url")
 POLESTAR_SECRET_FIELDS = (
-    ("polestar.app_id", "Client ID (app_id)", "app_id"),
-    ("polestar.secret", "Client secret", "secret"),
-    ("polestar.account_id", "Account ID (optional)", "account_id"),
+    ("polestar.app_id", "Client ID (app_id)"),
+    ("polestar.secret", "Client secret"),
+    ("polestar.account_id", "Account ID (optional)"),
 )
 LLM_SECRET_FIELDS = (
-    ("report.anthropic_api_key", "Anthropic API key", "anthropic_api_key"),
-    ("report.openai_api_key", "OpenAI API key", "openai_api_key"),
-    ("report.gemini_api_key", "Gemini API key", "gemini_api_key"),
-    ("report.mistral_api_key", "Mistral API key", "mistral_api_key"),
-    ("report.xai_api_key", "xAI API key", "xai_api_key"),
+    ("report.anthropic_api_key", "Anthropic API key"),
+    ("report.openai_api_key", "OpenAI API key"),
+    ("report.gemini_api_key", "Gemini API key"),
+    ("report.mistral_api_key", "Mistral API key"),
+    ("report.xai_api_key", "xAI API key"),
 )
 ALERT_SECRET_FIELDS = (
-    ("alerts.heartbeat_url", "Heartbeat URL (Healthchecks.io)", "heartbeat_url"),
-    ("alerts.notify_url", "Notify URL (ntfy-style)", "notify_url"),
+    ("alerts.heartbeat_url", "Heartbeat URL (Healthchecks.io)"),
+    ("alerts.notify_url", "Notify URL (ntfy-style)"),
 )
 CARSTATSVIEWER_SECRET_FIELDS = (
-    ("carstatsviewer.username", "Username", "username"),
-    ("carstatsviewer.password", "Password", "password"),
+    ("carstatsviewer.username", "Username"),
+    ("carstatsviewer.password", "Password"),
 )
-
-
-def _notice(key: str = "settings_notice") -> None:
-    notice = st.session_state.pop(key, None)
-    if not notice:
-        return
-    level, msg = notice
-    if level == "success":
-        st.success(msg, icon=":material/check_circle:")
-    elif level == "error":
-        st.error(msg, icon=":material/error:")
-    else:
-        st.info(msg, icon=":material/info:")
 
 
 def _override_label(keys: Sequence[str], overrides: dict[str, Any]) -> str:
@@ -384,10 +371,38 @@ def _secret_status(key: str, overrides: dict[str, Any], base_value: object) -> s
     return ":material/radio_button_unchecked: Not set"
 
 
-def _render_secret_clear_buttons(
-    db_path: str, fields: Sequence[tuple[str, str, str]], overrides: dict[str, Any]
-) -> None:
-    present = [(key, label) for key, label, _ in fields if key in overrides]
+def _secret_inputs(
+    fields: Sequence[tuple[str, str]],
+    base_cfg: config.Config,
+    overrides: dict[str, Any],
+    placeholder: str = "Enter new value to update",
+) -> dict[str, Any]:
+    """Write-only inputs for the (setting key, label) fields; returns what was entered."""
+    updates = {}
+    for key, label in fields:
+        section, _, field = key.partition(".")
+        val = st.text_input(
+            f"{label} — {_secret_status(key, overrides, base_cfg[section][field])}",
+            value="",
+            type="password",
+            key=f"secret_{key}",
+            placeholder=placeholder,
+        )
+        if val.strip():
+            updates[key] = val.strip()
+    return updates
+
+
+def _save_secrets(db_path: str, updates: dict[str, Any], label: str) -> None:
+    if updates:
+        clear = [f"secret_{k}" for k in updates if settings.is_secret(k)]
+        _save(db_path, updates, label, clear_widget_keys=clear)
+    else:
+        st.info("No changes entered.", icon=":material/info:")
+
+
+def _render_secret_clear_buttons(db_path: str, fields: Sequence[tuple[str, str]], overrides: dict[str, Any]) -> None:
+    present = [(key, label) for key, label in fields if key in overrides]
     if not present:
         return
     cols = st.columns(len(present))
@@ -407,18 +422,7 @@ def _render_credentials(db_path: str, cfg: config.Config, base_cfg: config.Confi
 
     with st.form("settings_polestar_creds", border=True, clear_on_submit=True):
         st.markdown("**Polestar Data Portal**")
-        updates = {}
-        for key, label, field in POLESTAR_SECRET_FIELDS:
-            status = _secret_status(key, overrides, base_cfg["polestar"][field])
-            val = st.text_input(
-                f"{label} — {status}",
-                value="",
-                type="password",
-                key=f"secret_{key}",
-                placeholder="Enter new value to update",
-            )
-            if val.strip():
-                updates[key] = val.strip()
+        updates = _secret_inputs(POLESTAR_SECRET_FIELDS, base_cfg, overrides)
         endpoint_in = st.text_input(
             "M2M token endpoint",
             value=cfg["polestar"]["m2m_endpoint"],
@@ -430,15 +434,7 @@ def _render_credentials(db_path: str, cfg: config.Config, base_cfg: config.Confi
             new_endpoint = endpoint_in.strip() or config.DEFAULT_M2M_ENDPOINT
             if new_endpoint != cfg["polestar"]["m2m_endpoint"] or "polestar.m2m_endpoint" in overrides:
                 updates["polestar.m2m_endpoint"] = new_endpoint
-            if updates:
-                _save(
-                    db_path,
-                    updates,
-                    "Polestar credentials",
-                    clear_widget_keys=[f"secret_{k}" for k in updates if settings.is_secret(k)],
-                )
-            else:
-                st.info("No changes entered.", icon=":material/info:")
+            _save_secrets(db_path, updates, "Polestar credentials")
         if b2.form_submit_button(
             "Reset M2M endpoint",
             width="stretch",
@@ -449,81 +445,24 @@ def _render_credentials(db_path: str, cfg: config.Config, base_cfg: config.Confi
 
     with st.form("settings_llm_keys", border=True, clear_on_submit=True):
         st.markdown("**Report LLM API keys**")
-        llm_updates = {}
-        for key, label, field in LLM_SECRET_FIELDS:
-            status = _secret_status(key, overrides, base_cfg["report"][field])
-            val = st.text_input(
-                f"{label} — {status}",
-                value="",
-                type="password",
-                key=f"secret_{key}",
-                placeholder="Enter new key to update",
-            )
-            if val.strip():
-                llm_updates[key] = val.strip()
+        updates = _secret_inputs(LLM_SECRET_FIELDS, base_cfg, overrides, "Enter new key to update")
         if st.form_submit_button("Save LLM keys", width="stretch"):
-            if llm_updates:
-                _save(
-                    db_path,
-                    llm_updates,
-                    "LLM API keys",
-                    clear_widget_keys=[f"secret_{k}" for k in llm_updates],
-                )
-            else:
-                st.info("No changes entered.", icon=":material/info:")
+            _save_secrets(db_path, updates, "LLM API keys")
     _render_secret_clear_buttons(db_path, LLM_SECRET_FIELDS, overrides)
 
     with st.form("settings_alert_urls", border=True, clear_on_submit=True):
         st.markdown("**Alert URLs**")
-        alert_updates = {}
-        for key, label, field in ALERT_SECRET_FIELDS:
-            status = _secret_status(key, overrides, base_cfg["alerts"][field])
-            val = st.text_input(
-                f"{label} — {status}",
-                value="",
-                type="password",
-                key=f"secret_{key}",
-                placeholder="https://...",
-            )
-            if val.strip():
-                alert_updates[key] = val.strip()
+        updates = _secret_inputs(ALERT_SECRET_FIELDS, base_cfg, overrides, "https://...")
         if st.form_submit_button("Save alert URLs", width="stretch"):
-            if alert_updates:
-                _save(
-                    db_path,
-                    alert_updates,
-                    "alert URLs",
-                    clear_widget_keys=[f"secret_{k}" for k in alert_updates],
-                )
-            else:
-                st.info("No changes entered.", icon=":material/info:")
+            _save_secrets(db_path, updates, "alert URLs")
     _render_secret_clear_buttons(db_path, ALERT_SECRET_FIELDS, overrides)
 
     with st.form("settings_carstatsviewer", border=True, clear_on_submit=True):
         st.markdown("**Car Stats Viewer webhook**")
         st.caption("Basic Auth for the optional webhook service. It answers 503 until both are set.")
-        csv_updates = {}
-        for key, label, field in CARSTATSVIEWER_SECRET_FIELDS:
-            status = _secret_status(key, overrides, base_cfg["carstatsviewer"][field])
-            val = st.text_input(
-                f"{label} — {status}",
-                value="",
-                type="password",
-                key=f"secret_{key}",
-                placeholder="Enter new value to update",
-            )
-            if val.strip():
-                csv_updates[key] = val.strip()
+        updates = _secret_inputs(CARSTATSVIEWER_SECRET_FIELDS, base_cfg, overrides)
         if st.form_submit_button("Save webhook credentials", width="stretch"):
-            if csv_updates:
-                _save(
-                    db_path,
-                    csv_updates,
-                    "webhook credentials",
-                    clear_widget_keys=[f"secret_{k}" for k in csv_updates],
-                )
-            else:
-                st.info("No changes entered.", icon=":material/info:")
+            _save_secrets(db_path, updates, "webhook credentials")
     _render_secret_clear_buttons(db_path, CARSTATSVIEWER_SECRET_FIELDS, overrides)
 
 
@@ -570,29 +509,6 @@ def _sync_loc_draft(draft: dict[str, Any], nonce: int) -> dict[str, Any]:
         "session_fee": st.session_state.get(f"loc_{nonce}_fee", draft["session_fee"]),
         "tariff": tariffs,
     }
-
-
-def _draft_to_location(draft: dict[str, Any]) -> dict[str, Any]:
-    item = {
-        "name": draft["name"],
-        "lat": float(draft["lat"]),
-        "lon": float(draft["lon"]),
-        "radius_m": float(draft["radius_m"]),
-        "price_per_kwh": float(draft["price_per_kwh"]),
-    }
-    if draft["session_fee"] is not None:
-        item["session_fee"] = float(draft["session_fee"])
-    if draft["tariff"]:
-        item["tariff"] = [
-            {
-                "from": t["from"],
-                "to": t["to"],
-                "price_per_kwh": float(t["price_per_kwh"]),
-                **({"days": t["days"]} if t.get("days") else {}),
-            }
-            for t in draft["tariff"]
-        ]
-    return item
 
 
 def _bump_loc_draft(draft: dict[str, Any], edit_index: int | None = None) -> None:
@@ -651,23 +567,7 @@ def _render_locations(
                 + _tariff_summary(loc)
             )
             if c2.button("Edit", key=f"loc_edit_{idx}", width="stretch"):
-                draft = {
-                    "name": loc["name"],
-                    "lat": float(loc["lat"]),
-                    "lon": float(loc["lon"]),
-                    "radius_m": float(loc.get("radius_m", settings.DEFAULT_RADIUS_M)),
-                    "price_per_kwh": float(loc["price_per_kwh"]),
-                    "session_fee": float(loc["session_fee"]) if loc.get("session_fee") is not None else None,
-                    "tariff": [
-                        {
-                            "from": t["from"],
-                            "to": t["to"],
-                            "price_per_kwh": float(t["price_per_kwh"]),
-                            "days": list(t.get("days", [])),
-                        }
-                        for t in loc.get("tariff", [])
-                    ],
-                }
+                draft = {**_empty_loc_draft(), **loc}
                 _bump_loc_draft(draft, edit_index=idx)
                 st.rerun()
             if c3.button("Delete", key=f"loc_del_{idx}", width="stretch"):
@@ -795,13 +695,12 @@ def _render_locations(
         a1, a2 = st.columns(2)
         if a1.button("Save location", width="stretch", key="loc_save_btn"):
             synced = _sync_loc_draft(draft, nonce)
-            cand = _draft_to_location(synced)
             updated = list(locations)
             if edit_idx is not None and 0 <= edit_idx < len(updated):
-                updated[edit_idx] = cand
+                updated[edit_idx] = synced
             else:
-                updated.append(cand)
-            _save(db_path, {"locations": updated}, f"location {cand['name']}", reset_loc_draft=True)
+                updated.append(synced)
+            _save(db_path, {"locations": updated}, f"location {synced['name']}", reset_loc_draft=True)
         if edit_idx is not None and a2.button("Cancel edit", width="stretch", key="loc_cancel_btn"):
             _bump_loc_draft(_empty_loc_draft(), edit_index=None)
             st.rerun()
@@ -816,7 +715,7 @@ def render(
     coord_presets: Sequence[tuple[str, float, float]] = (),
 ) -> None:
     """Render the admin-only Settings tab."""
-    _notice()
+    views.notice("settings_notice")
     st.caption(
         "Changes saved here are stored in SQLite and override `config.toml` and environment variables immediately. "
         "Bootstrap settings (`DB_PATH`, `CONFIG_PATH`, `AUTH_*`, `BACKUP_DIR`) remain env/config only."

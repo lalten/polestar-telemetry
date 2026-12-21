@@ -486,15 +486,7 @@ if REPORT_ON:
         if period_days == 1:
             st.caption(":material/info: Reports start at 7 days: pick 7 days, 30 days, 90 days or 1 year.")
         else:
-            notice = st.session_state.pop("report_notice", None)
-            if notice:
-                level, msg = notice
-                if level == "success":
-                    st.success(msg, icon=":material/check_circle:")
-                elif level == "warning":
-                    st.warning(msg, icon=":material/warning:")
-                else:
-                    st.error(msg, icon=":material/error:")
+            views.notice("report_notice")
             if kind is None:  # All: the latest report of each kind
                 shown = 0
                 for k in stats.KINDS:
@@ -1029,15 +1021,7 @@ with tab_data:
 if IS_ADMIN:
     with tabs["Users"], closing(connect(DB_PATH)) as udb:
         me = auth.user_email()
-        notice = st.session_state.pop("users_notice", None)
-        if notice:
-            level, msg = notice
-            if level == "success":
-                st.success(msg, icon=":material/check_circle:")
-            elif level == "error":
-                st.error(msg, icon=":material/error:")
-            else:
-                st.info(msg, icon=":material/info:")
+        views.notice("users_notice")
 
         with st.form("invite_user", clear_on_submit=True, border=True):
             c1, c2, c3 = st.columns([3, 1, 1], vertical_alignment="bottom")

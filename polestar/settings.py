@@ -321,11 +321,6 @@ def load_overrides_from_path(db_path: str | os.PathLike[str] | None) -> dict[str
         return {}
 
 
-def set_setting(db: sqlite3.Connection, key: str, value: Any) -> dict[str, Any]:
-    """Validate and persist a single UI setting override."""
-    return set_many(db, {key: value})
-
-
 def set_many(db: sqlite3.Connection, items: dict[str, Any]) -> dict[str, Any]:
     """Validate all items first, then persist them atomically."""
     validated = {key: validate_value(key, value) for key, value in items.items()}
@@ -338,11 +333,6 @@ def set_many(db: sqlite3.Connection, items: dict[str, Any]) -> dict[str, Any]:
             rows,
         )
     return validated
-
-
-def clear_setting(db: sqlite3.Connection, key: str) -> None:
-    """Delete a single UI setting override so env/config.toml/default takes effect again."""
-    clear_many(db, (key,))
 
 
 def clear_many(db: sqlite3.Connection, keys: Iterable[str]) -> None:

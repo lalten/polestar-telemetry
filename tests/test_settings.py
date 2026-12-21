@@ -87,8 +87,7 @@ def test_precedence_ui_beats_env_beats_toml_beats_default(
 
     # Clearing falls back to env / toml / default
     with collect.connect(db_path) as db:
-        settings.clear_setting(db, "battery_kwh")
-        settings.clear_many(db, ["timezone", "poll.interval"])
+        settings.clear_many(db, ["battery_kwh", "timezone", "poll.interval"])
     after = config.load()
     assert after["battery_kwh"] == 80.0
     assert after["timezone"] == "Europe/Berlin"
@@ -120,45 +119,48 @@ def test_rejects_bootstrap_and_unknown_keys(env_setup: tuple[Path, str]) -> None
     with collect.connect(db_path) as db:
         for bad_key in ("db_path", "backup.dir", "auth.admins", "auth.client_secret", "nope"):
             with pytest.raises(ValueError, match="Unknown or non-UI-editable"):
-                settings.set_setting(db, bad_key, "x")
+                settings.set_many(db, {bad_key: "x"})
             with pytest.raises(ValueError, match="Unknown or non-UI-editable"):
-                settings.clear_setting(db, bad_key)
+                settings.clear_many(db, [bad_key])
 
 
 def test_validation_rules(env_setup: tuple[Path, str]) -> None:
     _, db_path = env_setup
     with collect.connect(db_path) as db:
         with pytest.raises(ValueError):
-            settings.set_setting(db, "timezone", "Mars/Olympus")
+            settings.set_many(db, {"timezone": "Mars/Olympus"})
         with pytest.raises(ValueError):
-            settings.set_setting(db, "battery_kwh", 20.0)
+            settings.set_many(db, {"battery_kwh": 20.0})
         with pytest.raises(ValueError):
-            settings.set_setting(db, "poll.interval", 5)
+            settings.set_many(db, {"poll.interval": 5})
         with pytest.raises(ValueError):
-            settings.set_setting(db, "poll.interval", True)
+            settings.set_many(db, {"poll.interval": True})
         with pytest.raises(ValueError):
-            settings.set_setting(db, "alerts.notify_url", "ftp://example.com")
+            settings.set_many(db, {"alerts.notify_url": "ftp://example.com"})
         with pytest.raises(ValueError):
-            settings.set_setting(db, "report.provider", "unknown-llm")
+            settings.set_many(db, {"report.provider": "unknown-llm"})
         with pytest.raises(ValueError):
-            settings.set_setting(db, "report.enabled", "yes")
+            settings.set_many(db, {"report.enabled": "yes"})
         with pytest.raises(ValueError):
-            settings.set_setting(db, "polestar.vin", "BAD VIN")
+            settings.set_many(db, {"polestar.vin": "BAD VIN"})
 
         # Valid locations & tariffs get normalized
-        saved = settings.set_setting(
+        saved = settings.set_many(
             db,
-            "locations",
-            [
-                {
-                    "name": " Home ",
-                    "lat": 50.0,
-                    "lon": 3.0,
-                    "price_per_kwh": 0.25,
-                    "session_fee": 0.5,
-                    "tariff": [{"from": "23:00", "to": "07:00", "price_per_kwh": 0.15, "days": ["Sat", "sun", "sat"]}],
-                }
-            ],
+            {
+                "locations": [
+                    {
+                        "name": " Home ",
+                        "lat": 50.0,
+                        "lon": 3.0,
+                        "price_per_kwh": 0.25,
+                        "session_fee": 0.5,
+                        "tariff": [
+                            {"from": "23:00", "to": "07:00", "price_per_kwh": 0.15, "days": ["Sat", "sun", "sat"]}
+                        ],
+                    }
+                ]
+            },
         )
         loc = saved["locations"][0]
         assert loc["name"] == "Home"
@@ -167,41 +169,44 @@ def test_validation_rules(env_setup: tuple[Path, str]) -> None:
 
         # Invalid locations rejected
         with pytest.raises(ValueError, match="duplicate"):
-            settings.set_setting(
+            settings.set_many(
                 db,
-                "locations",
-                [
-                    {"name": "Home", "lat": 50.0, "lon": 3.0, "price_per_kwh": 0.2},
-                    {"name": "home", "lat": 51.0, "lon": 4.0, "price_per_kwh": 0.3},
-                ],
+                {
+                    "locations": [
+                        {"name": "Home", "lat": 50.0, "lon": 3.0, "price_per_kwh": 0.2},
+                        {"name": "home", "lat": 51.0, "lon": 4.0, "price_per_kwh": 0.3},
+                    ]
+                },
             )
         with pytest.raises(ValueError, match="HH:MM"):
-            settings.set_setting(
+            settings.set_many(
                 db,
-                "locations",
-                [
-                    {
-                        "name": "Home",
-                        "lat": 50.0,
-                        "lon": 3.0,
-                        "price_per_kwh": 0.2,
-                        "tariff": [{"from": "25:00", "to": "07:00", "price_per_kwh": 0.1}],
-                    }
-                ],
+                {
+                    "locations": [
+                        {
+                            "name": "Home",
+                            "lat": 50.0,
+                            "lon": 3.0,
+                            "price_per_kwh": 0.2,
+                            "tariff": [{"from": "25:00", "to": "07:00", "price_per_kwh": 0.1}],
+                        }
+                    ]
+                },
             )
         with pytest.raises(ValueError, match="invalid day"):
-            settings.set_setting(
+            settings.set_many(
                 db,
-                "locations",
-                [
-                    {
-                        "name": "Home",
-                        "lat": 50.0,
-                        "lon": 3.0,
-                        "price_per_kwh": 0.2,
-                        "tariff": [{"from": "00:00", "to": "06:00", "price_per_kwh": 0.1, "days": ["funday"]}],
-                    }
-                ],
+                {
+                    "locations": [
+                        {
+                            "name": "Home",
+                            "lat": 50.0,
+                            "lon": 3.0,
+                            "price_per_kwh": 0.2,
+                            "tariff": [{"from": "00:00", "to": "06:00", "price_per_kwh": 0.1, "days": ["funday"]}],
+                        }
+                    ]
+                },
             )
 
 
