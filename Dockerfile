@@ -1,3 +1,4 @@
+FROM ghcr.io/astral-sh/uv:0.14 AS uv
 FROM docker.io/library/python:3.15-slim
 
 RUN groupadd -r -g 10001 app && useradd -r -u 10001 -g app app && mkdir /data && chown app:app /data
@@ -7,7 +8,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
     DB_PATH=/data/telemetry.db CONFIG_PATH=/data/config.toml HOME=/tmp PYTHONUNBUFFERED=1
 
 COPY pyproject.toml uv.lock ./
-RUN --mount=from=ghcr.io/astral-sh/uv:0.9,source=/uv,target=/bin/uv \
+RUN --mount=from=uv,source=/uv,target=/bin/uv \
     --mount=type=cache,target=/root/.cache/uv \
     UV_LINK_MODE=copy uv sync --frozen --no-dev --no-install-project
 
