@@ -2,9 +2,9 @@
 
 import json
 import math
-import os
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 from typing import Never
 from zoneinfo import ZoneInfo
 
@@ -250,7 +250,7 @@ period_days = st.segmented_control(
     help="Filters Trips, Charging, Battery, Insights, Path and Air.",
 )
 
-if not os.path.exists(DB_PATH):
+if not Path(DB_PATH).exists():
     st.error(f"No database at {DB_PATH}. Run `uv run python -m polestar.collect --once` first.")
     st.stop()
 

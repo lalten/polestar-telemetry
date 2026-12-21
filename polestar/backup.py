@@ -25,7 +25,7 @@ StrPath = str | os.PathLike[str]
 def _backup_to_temp(db_path: StrPath, directory: StrPath) -> Path:
     fd, tmp_path = tempfile.mkstemp(prefix=".tmp-backup-", suffix=".db", dir=directory)
     os.close(fd)
-    os.chmod(tmp_path, 0o600)
+    Path(tmp_path).chmod(0o600)
     src = sqlite3.connect(str(db_path), timeout=30)
     dst = sqlite3.connect(tmp_path)
     try:
@@ -58,7 +58,7 @@ def backup_db(db_path: StrPath, dest_dir: StrPath, keep: int = 14, now: float | 
 
     Returns `(out_path, kept_count)`."""
     dest = Path(dest_dir)
-    os.makedirs(dest, mode=0o700, exist_ok=True)
+    dest.mkdir(mode=0o700, parents=True, exist_ok=True)
     ts = datetime.now(UTC) if now is None else datetime.fromtimestamp(now, UTC)
     out = dest / f"telemetry-{ts.strftime('%Y%m%d-%H%M')}.db.gz"
     if out.exists():
@@ -70,21 +70,21 @@ def backup_db(db_path: StrPath, dest_dir: StrPath, keep: int = 14, now: float | 
         tmp_db = _backup_to_temp(db_path, dest)
         fd, tmp_gz_str = tempfile.mkstemp(prefix=".tmp-backup-", suffix=".db.gz", dir=dest)
         tmp_gz = Path(tmp_gz_str)
-        os.chmod(tmp_gz, 0o600)
+        tmp_gz.chmod(0o600)
         with (
             os.fdopen(fd, "wb") as raw_out,
             gzip.GzipFile(fileobj=raw_out, mode="wb") as gz_out,
-            open(tmp_db, "rb") as src,
+            tmp_db.open("rb") as src,
         ):
             shutil.copyfileobj(src, gz_out)
-        os.replace(tmp_gz, out)
-        os.chmod(out, 0o600)
+        tmp_gz.replace(out)
+        out.chmod(0o600)
         tmp_gz = None
     finally:
         for p in (tmp_db, tmp_gz):
             if p is not None:
                 with contextlib.suppress(OSError):
-                    os.unlink(p)
+                    p.unlink()
 
     backups = _list_backups(dest)
     if keep > 0:
@@ -99,11 +99,11 @@ def backup_stdout(db_path: StrPath, out: BinaryIO | None = None) -> None:
     target = sys.stdout.buffer if out is None else out
     tmp_db = _backup_to_temp(db_path, tempfile.gettempdir())
     try:
-        with open(tmp_db, "rb") as src, gzip.GzipFile(fileobj=target, mode="wb") as gz_out:
+        with tmp_db.open("rb") as src, gzip.GzipFile(fileobj=target, mode="wb") as gz_out:
             shutil.copyfileobj(src, gz_out)
     finally:
         with contextlib.suppress(OSError):
-            os.unlink(tmp_db)
+            tmp_db.unlink()
 
 
 def main() -> None:
@@ -112,7 +112,7 @@ def main() -> None:
     cfg = config.load()
     path = collect.db_path(cfg)
     bcfg = cfg["backup"]
-    default_dest = bcfg["dir"] or os.path.join(os.path.dirname(path) or ".", "backups")
+    default_dest = bcfg["dir"] or str(Path(path).parent / "backups")
     ap = argparse.ArgumentParser(description="Create a gzipped online SQLite backup.")
     ap.add_argument("--dest", default=default_dest, help="destination directory")
     ap.add_argument("--keep", type=int, default=bcfg["keep"], help="number of backups to keep (0 disables pruning)")

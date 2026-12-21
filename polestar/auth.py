@@ -15,6 +15,7 @@ import sqlite3
 import tempfile
 from collections.abc import Mapping
 from contextlib import closing
+from pathlib import Path
 from typing import Any, Literal, TypedDict
 
 from . import config
@@ -86,11 +87,11 @@ def write_streamlit_secrets(cfg: config.Config | None = None, directory: str | o
     """Write the rendered secrets to a private (0600) temp file and return its path."""
     fd, path = tempfile.mkstemp(prefix="polestar-streamlit-secrets-", suffix=".toml", dir=directory)
     try:
-        os.chmod(path, 0o600)
+        Path(path).chmod(0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(render_streamlit_secrets(cfg))
     except BaseException:
-        os.unlink(path)
+        Path(path).unlink()
         raise
     return path
 
@@ -197,7 +198,7 @@ def current_role(
         return None
     if email in bootstrap_admins(cfg):
         return "admin"
-    if not os.path.exists(db_path):
+    if not Path(db_path).exists():
         return None
     with closing(connect(db_path)) as db:
         row = get_user(db, email)
