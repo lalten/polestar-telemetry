@@ -5,7 +5,7 @@ services:
     command: ["python", "/mock/mock_server.py"]
     volumes:
       - ./tests/e2e/mock_server.py:/mock/mock_server.py:ro
-    ports:  # for check_browser.py on the host
+    ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/_mock/health', timeout=2)"]
@@ -68,7 +68,7 @@ services:
       TIMEZONE: UTC
     volumes:
       - ${DATA_DIR:-telemetry}:/data
-    ports:  # for check_browser.py on the host
+    ports:
       - "127.0.0.1:8503:8501"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=5)"]
