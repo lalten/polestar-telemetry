@@ -12,8 +12,8 @@ except httpx.HTTPStatusError as e:
 print("vehicles response keys:", list(vs) if isinstance(vs, dict) else type(vs))
 vins = vs.get("vins") or vs.get("data") or [] if isinstance(vs, dict) else vs
 print("vehicle count:", len(vins))
-for vin in vins[:1]:
-    vin = vin if isinstance(vin, str) else vin.get("vin")
+for v in vins[:1]:
+    vin = v if isinstance(v, str) else v.get("vin")
     for d in DOMAINS:
         try:
             data = c.telemetry(vin, d)["data"]

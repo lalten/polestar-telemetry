@@ -354,4 +354,4 @@ def clear_many(db: sqlite3.Connection, keys: Iterable[str]) -> None:
         return
     placeholders = ",".join("?" for _ in key_list)
     with db:
-        db.execute(f"DELETE FROM settings WHERE key IN ({placeholders})", key_list)
+        db.execute(f"DELETE FROM settings WHERE key IN ({placeholders})", key_list)  # noqa: S608 - only ? placeholders

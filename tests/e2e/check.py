@@ -73,7 +73,7 @@ with sqlite3.connect(DB_PATH) as db:
 
 fresh = subprocess.run([sys.executable, "-m", "polestar.freshness"], capture_output=True, text=True, check=True)
 assert int(fresh.stdout.strip()) >= 0
-assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"]).returncode == 0
+assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"], check=False).returncode == 0
 print("OK: collector polling, WAL, freshness")
 
 # 3. Heartbeat and automatic/streamed backups
@@ -120,7 +120,7 @@ try:
     with sqlite3.connect(DB_PATH) as db:
         db.execute("UPDATE poll_status SET last_ok = ? WHERE id = 1", (time.time() - 7200,))
         db.commit()
-    assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"]).returncode == 0
+    assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"], check=False).returncode == 0
 
     config_path.write_text(
         "[alerts]\n"
@@ -128,7 +128,7 @@ try:
         'heartbeat_url = "http://mock:8080/heartbeat"\n'
         'notify_url = "http://mock:8080/notify"\n'
     )
-    assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"]).returncode == 1
+    assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"], check=False).returncode == 1
 
     notify = subprocess.run(
         [
@@ -163,7 +163,7 @@ def recovered() -> bool:
 
 
 wait_until(recovered, "collector recovery after API outage", timeout=15)
-assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"]).returncode == 0
+assert subprocess.run([sys.executable, "-m", "polestar.freshness", "--check"], check=False).returncode == 0
 print("OK: config hot-reload, stale alerting, recovery")
 
 # 6. Car Stats Viewer webhook: Basic Auth, the collector's VIN without POLESTAR_VIN, resends deduplicated

@@ -298,7 +298,7 @@ ADJ = report.ADJ
 
 def show_report(rdb: sqlite3.Connection, pid: str, heading: str | None = None) -> None:
     r = report.get(rdb, pid)
-    assert r is not None  # pid comes from report.list_reports
+    assert r is not None  # noqa: S101 - pid comes from report.list_reports
     with st.container(border=True):
         if heading:  # the All view has no selector naming the period
             st.caption(heading)
