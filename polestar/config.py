@@ -140,7 +140,7 @@ def load_base(path: str | os.PathLike[str] | None = None) -> Config:
     """Load configuration from env vars, config.toml, and built-in defaults (ignoring UI overrides)."""
     path = path or os.environ.get("CONFIG_PATH", DEFAULT_PATH)
     try:
-        with open(path, "rb") as f:
+        with open(path, "rb") as f:  # noqa: PTH123 -- Path("") is ".", an empty CONFIG_PATH must stay "missing"
             raw = tomllib.load(f)
     except FileNotFoundError:
         raw = {}

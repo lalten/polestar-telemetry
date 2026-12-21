@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 from typing import Never
 
@@ -219,9 +218,9 @@ def test_unconfigured_or_partial_oidc_writes_an_empty_private_file(
     path = auth.write_streamlit_secrets(directory=oidc_env)
     try:
         assert Path(path).read_text() == ""
-        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        assert stat.S_IMODE(Path(path).stat().st_mode) == 0o600
     finally:
-        os.unlink(path)
+        Path(path).unlink()
 
 
 def test_streamlit_secrets_from_toml_contain_only_the_oidc_table(
@@ -235,10 +234,10 @@ def test_streamlit_secrets_from_toml_contain_only_the_oidc_table(
     monkeypatch.setenv("CONFIG_PATH", str(cfg))
     path = auth.write_streamlit_secrets(directory=oidc_env)
     try:
-        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        assert stat.S_IMODE(Path(path).stat().st_mode) == 0o600
         parsed = tomllib.loads(Path(path).read_text())
     finally:
-        os.unlink(path)
+        Path(path).unlink()
     assert parsed == {
         "auth": {
             "redirect_uri": "https://dash.example/oauth2callback",
@@ -283,7 +282,7 @@ def test_serve_runs_streamlit_with_the_temp_secrets_and_cleans_up(
             seen["cmd"] = cmd
             path = next(a for a in cmd if a.startswith("--secrets.files=")).split("=", 1)[1]
             seen["path"] = path
-            seen["mode"] = stat.S_IMODE(os.stat(path).st_mode)
+            seen["mode"] = stat.S_IMODE(Path(path).stat().st_mode)
             seen["content"] = Path(path).read_text()
 
         def poll(self) -> int:
@@ -297,7 +296,7 @@ def test_serve_runs_streamlit_with_the_temp_secrets_and_cleans_up(
     assert seen["cmd"][1:5] == ["-m", "streamlit", "run", "app.py"]
     assert seen["cmd"][-1] == "--server.port=9999"
     assert seen["mode"] == 0o600 and seen["content"] == auth.render_streamlit_secrets()
-    assert not os.path.exists(seen["path"])
+    assert not Path(seen["path"]).exists()
 
     def boom(cmd: list[str]) -> Never:
         seen["path"] = cmd[5].split("=", 1)[1]
@@ -306,4 +305,4 @@ def test_serve_runs_streamlit_with_the_temp_secrets_and_cleans_up(
     monkeypatch.setattr(serve.subprocess, "Popen", boom)
     with pytest.raises(OSError):
         serve.run()
-    assert not os.path.exists(seen["path"])
+    assert not Path(seen["path"]).exists()

@@ -8,6 +8,7 @@ import re
 import sqlite3
 from collections.abc import Iterable
 from contextlib import closing
+from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict, TypeGuard
 from urllib.parse import urlparse
 from urllib.request import pathname2url
@@ -310,9 +311,9 @@ def load_overrides(db: sqlite3.Connection) -> dict[str, Any]:
 
 def load_overrides_from_path(db_path: str | os.PathLike[str] | None) -> dict[str, Any]:
     """Safely read UI setting overrides from a SQLite path; returns {} if missing."""
-    if not db_path or not os.path.exists(db_path):
+    if not db_path or not Path(db_path).exists():
         return {}
-    uri = f"file:{pathname2url(os.path.abspath(db_path))}?mode=ro"
+    uri = f"file:{pathname2url(os.path.abspath(db_path))}?mode=ro"  # noqa: PTH100 - resolve() follows symlinks
     try:
         with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db:
             return load_overrides(db)

@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -100,7 +101,7 @@ CREATE TABLE IF NOT EXISTS settings (
 
 def connect(path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
     path = db_path() if path is None else path
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=30)
     db.execute("PRAGMA journal_mode=WAL")  # collector writes while the dashboard reads
     db.executescript(SCHEMA)
@@ -311,7 +312,7 @@ def run(
             keep = bcfg["keep"]
             interval_h = bcfg["interval_hours"]
             path = db_path(cfg)
-            if keep > 0 and os.path.exists(path) and backup.is_due(backup_dir, interval_hours=interval_h):
+            if keep > 0 and Path(path).exists() and backup.is_due(backup_dir, interval_hours=interval_h):
                 try:
                     out, _ = backup.backup_db(path, backup_dir, keep=keep)
                     print(stamp, "backup written:", out.name, flush=True)

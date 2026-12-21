@@ -5,7 +5,6 @@ secrets file, runs `streamlit run app.py --secrets.files=<that file>`, and delet
 the file explicitly also stops Streamlit from picking up any stray `.streamlit/secrets.toml`."""
 
 import contextlib
-import os
 import signal
 import subprocess
 import sys
@@ -56,7 +55,7 @@ def run(argv: Sequence[str] | None = None, app_path: str | Path | None = None) -
         return proc.returncode
     finally:
         with contextlib.suppress(OSError):
-            os.unlink(secrets_path)
+            Path(secrets_path).unlink()
 
 
 def main() -> Never:
