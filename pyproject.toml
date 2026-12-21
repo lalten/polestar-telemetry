@@ -44,7 +44,7 @@ allowed-confusables = ["–"]  # ranges use en dashes
 ]
 
 [tool.ty.analysis]
-allowed-unresolved-imports = ["playwright.**"]  # only installed in the e2e browser image
+allowed-unresolved-imports = ["playwright.**"]  # inline script dependency of the e2e browser check
 
 [tool.ty.rules]
 deprecated = "ignore"  # pandas-stubs flags DataFrame.iterrows, which pandas itself has not deprecated
