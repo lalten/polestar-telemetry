@@ -294,7 +294,7 @@ def sample_report(w: dict[str, Any]) -> str:
 def add_reports(db: sqlite3.Connection, now: dt.datetime) -> None:
     """Store a sample report for each of the last two full weeks (the Report tab's week picker) and the last full
     month (its 30 days view), when the synthetic data covers them."""
-    pids = [stats.last_full_week(now - dt.timedelta(days=back)) for back in (0, 7)] + [stats.last_full("month", now)]
+    pids = [stats.last_full("week", now - dt.timedelta(days=back)) for back in (0, 7)] + [stats.last_full("month", now)]
     for pid in pids:
         w = stats.summary(db, pid)
         if w["driving"]["trips"] and w["charging"]["sessions"] and w["charging"]["cost_eur"] is not None:

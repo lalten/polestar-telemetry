@@ -28,11 +28,6 @@ def week_start(wid: str) -> dt.date:
     return dt.date.fromisocalendar(int(year), int(week), 1)
 
 
-def last_full_week(now: dt.datetime) -> str:
-    """ISO week id of the most recent Monday-to-Sunday week that has ended."""
-    return last_full("week", now)
-
-
 Kind = Literal["week", "month", "quarter", "year"]
 KINDS: tuple[Kind, ...] = ("week", "month", "quarter", "year")
 _PATTERNS: dict[Kind, str] = {
@@ -82,7 +77,7 @@ def previous(pid: str) -> str:
 
 
 def last_full(kind: Kind, now: dt.datetime) -> str:
-    """Id of the most recent period of `kind` that has ended at `now`."""
+    """Id of the most recent period of `kind` that has ended at `now` (weeks run Monday to Sunday)."""
     return previous(period_id(kind, now.date()))
 
 
@@ -270,7 +265,7 @@ def main() -> None:
     args = ap.parse_args()
     cfg = config.load()
     tz = ZoneInfo(cfg["report"]["timezone"])
-    pid = last_full_week(dt.datetime.now(tz)) if args.period == "last" else args.period
+    pid = last_full("week", dt.datetime.now(tz)) if args.period == "last" else args.period
     with closing(collect.connect(DB_PATH or collect.db_path(cfg))) as db:
         print(json.dumps(summary(db, pid), indent=2))
 

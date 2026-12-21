@@ -85,9 +85,9 @@ def test_week_helpers() -> None:
     assert stats.week_start("2026-W20") == dt.date(2026, 5, 11)
     assert stats.week_id(dt.date(2026, 5, 17)) == "2026-W20"
     # Wednesday 20 May 2026: the last full week is 11-17 May
-    assert stats.last_full_week(dt.datetime(2026, 5, 20, 12)) == "2026-W20"
+    assert stats.last_full("week", dt.datetime(2026, 5, 20, 12)) == "2026-W20"
     # Sunday evening 17 May: that week has not ended yet, so the previous one
-    assert stats.last_full_week(dt.datetime(2026, 5, 17, 23)) == "2026-W19"
+    assert stats.last_full("week", dt.datetime(2026, 5, 17, 23)) == "2026-W19"
 
 
 def test_period_ids_for_every_kind() -> None:
@@ -188,7 +188,7 @@ def test_report_store_roundtrip(db: sqlite3.Connection) -> None:
     assert not report.exists(db, "2026-W20")
     report.store(db, "2026-W20", "## Hi\n- a\n", {"week": "2026-W20"}, "anthropic/claude-sonnet-5-5")
     assert report.exists(db, "2026-W20")
-    assert report.list_weeks(db)[0]["week"] == "2026-W20"
+    assert report.list_reports(db, "week")[0]["week"] == "2026-W20"
     got = report.get(db, "2026-W20")
     assert got is not None and got["markdown"].startswith("## Hi") and got["model"] == "anthropic/claude-sonnet-5-5"
 
@@ -266,8 +266,8 @@ def test_generate_each_provider(
         return httpx.Response(200, json=resp_json)
 
     http = _mock_http(handler)
-    md = report.generate(db, "2026-W20", http=http)
-    assert md == "## Fake week\n- ok"
+    assert report.run_period(db, "2026-W20", http=http)["status"] == "generated"
+    assert (got := report.get(db, "2026-W20")) and got["markdown"] == "## Fake week\n- ok"
     assert len(calls) == 1
     req = calls[0]
     assert str(req.url) == expected_url
@@ -287,10 +287,10 @@ def test_generate_each_provider(
     assert (got := report.get(db, "2026-W20")) and got["model"] == f"{provider}/{expected_model}"
 
     # second call without force reuses the stored report without calling HTTP
-    md2 = report.generate(db, "2026-W20", http=http)
-    assert md2 == md and len(calls) == 1
+    assert report.run_period(db, "2026-W20", http=http)["status"] == "skipped"
+    assert len(calls) == 1
     # force=True regenerates
-    report.generate(db, "2026-W20", force=True, http=http)
+    report.run_period(db, "2026-W20", force=True, http=http)
     assert len(calls) == 2
 
 
@@ -313,13 +313,11 @@ def test_custom_base_url_override(db: sqlite3.Connection, monkeypatch: pytest.Mo
         calls.append(req)
         return httpx.Response(200, json={"choices": [{"message": {"content": "## Proxy report"}}]})
 
-    md = report.generate(
-        db, "2026-W20", model="my-model", base_url="https://proxy.example/v1/", http=_mock_http(handler)
-    )
-    assert md == "## Proxy report"
+    report.run_period(db, "2026-W20", model="my-model", base_url="https://proxy.example/v1/", http=_mock_http(handler))
     assert str(calls[0].url) == "https://proxy.example/v1/chat/completions"
     assert json.loads(calls[0].content)["model"] == "my-model"
     assert (got := report.get(db, "2026-W20")) and got["model"] == "openai/my-model"
+    assert got["markdown"] == "## Proxy report"
 
 
 def test_resolve_provider_errors_and_explicit_selection(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -356,7 +354,7 @@ def test_retries_on_429_and_503(monkeypatch: pytest.MonkeyPatch) -> None:
     assert sleeps == [60, 2]
 
 
-def test_http_error_and_empty_response_raise_without_leaking_key(
+def test_http_error_and_empty_response_fail_without_leaking_key(
     db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     secret = "sk-super-secret-value"
@@ -364,15 +362,13 @@ def test_http_error_and_empty_response_raise_without_leaking_key(
     bad = _mock_http(
         lambda req: httpx.Response(401, json={"error": {"message": f"bad key {secret}".replace(secret, "invalid")}})
     )
-    with pytest.raises(RuntimeError, match="HTTP 401") as exc_info:
-        report.generate(db, "2026-W20", http=bad)
-    assert secret not in str(exc_info.value)
+    error = report.run_period(db, "2026-W20", http=bad)["error"]
+    assert error and "HTTP 401" in error and secret not in error
     assert not report.exists(db, "2026-W20")
 
     empty = _mock_http(lambda req: httpx.Response(200, json={"choices": [{"message": {"content": "   "}}]}))
-    with pytest.raises(RuntimeError, match="empty response") as exc_info2:
-        report.generate(db, "2026-W20", http=empty)
-    assert secret not in str(exc_info2.value)
+    error = report.run_period(db, "2026-W20", http=empty)["error"]
+    assert error and "empty response" in error and secret not in error
     assert not report.exists(db, "2026-W20")
 
 
@@ -387,6 +383,15 @@ def test_cli_check(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixtur
     monkeypatch.setenv("REPORT_GEMINI_API_KEY", "gem-key")
     report.main()
     assert capsys.readouterr().out.strip() == "gemini/gemini-4-hydrogen"
+
+
+def test_cli_generate_keeps_the_data_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(report, "DB_PATH", str(tmp_path / "empty.db"))
+    monkeypatch.setenv("REPORT_OPENAI_API_KEY", "k")
+    monkeypatch.setattr(report, "call_llm", lambda *a, **k: pytest.fail("sent a report without data"))
+    monkeypatch.setattr("sys.argv", ["report", "--generate", "--period", "2026-W25"])
+    with pytest.raises(SystemExit, match="No trips or charge sessions"):
+        report.main()
 
 
 def test_list_reports_ignores_invalid_period_ids(db: sqlite3.Connection) -> None:
