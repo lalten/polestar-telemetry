@@ -7,10 +7,8 @@ integrating reported charging power.
 
 import datetime as dt
 import json
-import os
 import sqlite3
 from bisect import bisect_left
-from contextlib import closing
 from typing import Literal
 
 import pandas as pd
@@ -187,11 +185,7 @@ def trips(
         t["soc_start"] = t["soc_end"] = float("nan")
     else:
         status_ch = battery["chargingStatusV2"].isin(CHARGING_STATES) if "chargingStatusV2" in battery else False
-        power_ch = (
-            pd.to_numeric(battery["chargingPowerWatts"], errors="coerce").fillna(0) > 0
-            if "chargingPowerWatts" in battery
-            else False
-        )
+        power_ch = numeric(battery, "chargingPowerWatts") > 0
         b = battery.assign(at=battery["time"], charging=status_ch | power_ch)
         valid = b[col].notna()
         start_m = _asof(b[valid], t["start"], [col, "at"])
@@ -256,11 +250,7 @@ def charge_sessions(battery: pd.DataFrame, battery_kwh: float | None = None) -> 
         kwh_power = float(((power + power.shift().fillna(power)) / 2 * hours).sum())
         soc = pd.to_numeric(g["batteryChargeLevelPercentage"], errors="coerce")
         types = g["chargingType"].dropna() if "chargingType" in g else pd.Series(dtype=str)
-        amps = (
-            pd.to_numeric(g["chargingCurrentAmps"], errors="coerce")
-            if "chargingCurrentAmps" in g
-            else pd.Series(dtype=float)
-        )
+        amps = numeric(g, "chargingCurrentAmps")
         rows.append(
             {
                 "start": g["time"].iloc[0],
@@ -277,14 +267,6 @@ def charge_sessions(battery: pd.DataFrame, battery_kwh: float | None = None) -> 
             }
         )
     return pd.DataFrame(rows, columns=cols)
-
-
-def derive_all(path: str | os.PathLike[str] | None) -> tuple[pd.DataFrame, pd.DataFrame]:
-    from .collect import connect
-
-    with closing(connect(path)) as db:
-        b, o, a = load(db, "battery"), load(db, "odometer"), load(db, "availability")
-    return trips(o, b, availability=a), charge_sessions(b)
 
 
 def idle_drain(battery: pd.DataFrame, trip_table: pd.DataFrame, tz: dt.tzinfo | str | None = None) -> pd.DataFrame:

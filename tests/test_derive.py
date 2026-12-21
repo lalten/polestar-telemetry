@@ -325,11 +325,6 @@ def test_load_isolates_vins_and_uses_snapshots_ts(tmp_path: Path, monkeypatch: p
     assert "snapshots_ts" in plan and "TEMP B-TREE" not in plan
 
 
-def test_derive_all_initializes_empty_db(tmp_path: Path) -> None:
-    t, s = derive.derive_all(str(tmp_path / "new" / "t.db"))
-    assert t.empty and s.empty
-
-
 def test_trip_soc_end_ignores_charging_and_respects_bounds() -> None:
     ch, idle, done = "CHARGING_STATUS_V2_CHARGING", "CHARGING_STATUS_V2_IDLE", "CHARGING_STATUS_V2_DONE"
     o, a = odo([0, 20], [100_000, 120_000]), avail([0, 20], [DRIVE, STOP])

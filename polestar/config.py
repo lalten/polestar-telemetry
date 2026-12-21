@@ -10,7 +10,7 @@ import tomllib
 from typing import Any, Literal
 
 from . import settings
-from .settings import Location, Pricing, Tariff
+from .settings import DEFAULT_RADIUS_M, VALID_DAYS, Location, Pricing, Tariff
 
 Config = dict[str, Any]  # the nested settings dict built by load_base
 ServiceStatus = Literal["ok", "soon", "overdue"]
@@ -19,10 +19,9 @@ AirStatus = Literal["good", "moderate", "high"]
 DEFAULT_PATH = "config.toml"
 DEFAULT_DB_PATH = "data/telemetry.db"
 DEFAULT_BATTERY_KWH = 78.0
-DEFAULT_RADIUS_M = 150
 DEFAULT_M2M_ENDPOINT = "https://pc-api.polestar.com/eu-north-1/data-portal/m2m/token"
 
-DEFAULTS = {"interval": 300, "interval_active": 60, "radius_m": DEFAULT_RADIUS_M}
+DEFAULTS = {"interval": 300, "interval_active": 60}
 POLESTAR_DEFAULTS = {
     "app_id": None,
     "secret": None,
@@ -119,21 +118,8 @@ def _env_locations(name: str, default: Any) -> list[Location]:
 def _normalize_emails(values: Any) -> list[str]:
     if isinstance(values, str):
         values = values.split(",")
-    out = []
-    seen = set()
-    for raw in values or ():
-        email = str(raw).strip().lower()
-        if email and email not in seen:
-            seen.add(email)
-            out.append(email)
-    return out
-
-
-def _env_emails(name: str, default: Any) -> list[str]:
-    v = _env_str(name)
-    if v is not None:
-        return _normalize_emails(v.split(","))
-    return _normalize_emails(default)
+    emails = (str(raw).strip().lower() for raw in values or ())
+    return list(dict.fromkeys(e for e in emails if e))
 
 
 def load_base(path: str | os.PathLike[str] | None = None) -> Config:
@@ -200,7 +186,7 @@ def load_base(path: str | os.PathLike[str] | None = None) -> Config:
             "interval_hours": _env_num("BACKUP_INTERVAL_HOURS", backup["interval_hours"]),
         },
         "auth": {
-            "admins": _env_emails("AUTH_ADMINS", auth["admins"]),
+            "admins": _normalize_emails(_env_str("AUTH_ADMINS") or auth["admins"]),
             "redirect_uri": _env_str("AUTH_REDIRECT_URI", auth["redirect_uri"]),
             "cookie_secret": _env_str("AUTH_COOKIE_SECRET", auth["cookie_secret"]),
             "client_id": _env_str("AUTH_CLIENT_ID", auth["client_id"]),
@@ -224,44 +210,24 @@ def load_base(path: str | os.PathLike[str] | None = None) -> Config:
 
 def apply_overrides(cfg: Config, overrides: dict[str, Any]) -> Config:
     """Apply SQLite UI setting overrides onto a base config dict (UI > env > config.toml > default)."""
-    if not overrides:
-        return cfg
     for key, val in overrides.items():
+        section, _, name = key.partition(".")
         if key == "timezone":
-            if val:
-                cfg["timezone"] = val
-                cfg["report"]["timezone"] = val
+            cfg["timezone"] = val or cfg["timezone"]
         elif key == "battery_kwh":
             cfg["battery_kwh"] = float(val)
-        elif key == "polestar.vin":
-            cfg["polestar"]["vin"] = val
-            cfg["vin"] = val
         elif key == "polestar.m2m_endpoint":
             cfg["polestar"]["m2m_endpoint"] = val or DEFAULT_M2M_ENDPOINT
-        elif key.startswith("polestar."):
-            cfg["polestar"][key.removeprefix("polestar.")] = val
-        elif key == "poll.interval":
-            cfg["interval"] = val
-        elif key == "poll.interval_active":
-            cfg["interval_active"] = val
-        elif key.startswith("service."):
-            cfg["service"][key.removeprefix("service.")] = val
-        elif key.startswith("air."):
-            cfg["air"][key.removeprefix("air.")] = val
+        elif section == "poll":
+            cfg[name] = val
         elif key == "co2.g_per_kwh":
-            cfg["co2_g_per_kwh"] = float(val) if val is not None else None
-        elif key.startswith("alerts."):
-            cfg["alerts"][key.removeprefix("alerts.")] = val
-        elif key.startswith("backup."):
-            cfg["backup"][key.removeprefix("backup.")] = val
-        elif key.startswith("report."):
-            cfg["report"][key.removeprefix("report.")] = val
-        elif key.startswith("carstatsviewer."):
-            cfg["carstatsviewer"][key.removeprefix("carstatsviewer.")] = val
+            cfg["co2_g_per_kwh"] = val
         elif key == "pricing.default_price_per_kwh":
-            cfg["default_price"] = float(val) if val is not None else None
+            cfg["default_price"] = val
         elif key == "locations":
             cfg["locations"] = [{"radius_m": DEFAULT_RADIUS_M, **loc} for loc in val]
+        else:
+            cfg[section][name] = val
     cfg["vin"] = cfg["polestar"]["vin"]
     cfg["report"]["timezone"] = cfg["timezone"]
     return cfg
@@ -285,7 +251,7 @@ def resolve_vin(db: sqlite3.Connection, vin: str | None = None) -> str | None:
     return row[0] if row else None
 
 
-def _distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     p1, p2 = math.radians(lat1), math.radians(lat2)
     a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
     return 6371000 * 2 * math.asin(math.sqrt(a))
@@ -297,16 +263,10 @@ def match(cfg: Config, lat: float | None, lon: float | None) -> Location | None:
         return None
     best = None
     for loc in cfg.get("locations", []):
-        d = _distance_m(lat, lon, loc["lat"], loc["lon"])
-        if d <= loc.get("radius_m", DEFAULTS["radius_m"]) and (best is None or d < best[0]):
+        d = distance_m(lat, lon, loc["lat"], loc["lon"])
+        if d <= loc.get("radius_m", DEFAULT_RADIUS_M) and (best is None or d < best[0]):
             best = (d, loc)
     return best[1] if best else None
-
-
-def match_location(cfg: Config, lat: float | None, lon: float | None) -> tuple[str | None, float | None]:
-    """(name, price per kWh) of the matched location, else (None, default price). Price None = unknown."""
-    loc = match(cfg, lat, lon)
-    return (loc["name"], loc["price_per_kwh"]) if loc else (None, cfg["default_price"])
 
 
 def _minutes(hhmm: str) -> int:
@@ -314,13 +274,10 @@ def _minutes(hhmm: str) -> int:
     return int(h) * 60 + int(m)
 
 
-WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
-
-
 def _applies(tariff: Tariff, local_dt: dt.datetime) -> bool:
     """A tariff with `days = ["sat", "sun"]` only applies on those weekdays (of the instant's local date)."""
     days = tariff.get("days")
-    return not days or local_dt.weekday() in {WEEKDAYS[d.lower()[:3]] for d in days}
+    return not days or local_dt.weekday() in {VALID_DAYS.index(d.lower()[:3]) for d in days}
 
 
 def price_at(loc: Pricing, local_dt: dt.datetime) -> float:

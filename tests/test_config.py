@@ -117,8 +117,8 @@ price_per_kwh = 0.1
 """)
     cfg = config.load(p)
     assert cfg["interval"] == 120 and cfg["interval_active"] == 60
-    assert config.match_location(cfg, 50.0005, 3.0) == ("A", 0.1)  # ~55 m
-    assert config.match_location(cfg, 50.01, 3.0) == (None, None)  # ~1.1 km
+    assert (m := config.match(cfg, 50.0005, 3.0)) and m["name"] == "A"  # ~55 m
+    assert config.match(cfg, 50.01, 3.0) is None  # ~1.1 km
 
 
 def test_service_status(tmp_path: Path) -> None:
