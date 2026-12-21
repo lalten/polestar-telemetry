@@ -11,6 +11,7 @@ import math
 import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
+from typing import Any
 
 import pandas as pd
 import plotly.express as px
@@ -28,12 +29,6 @@ LABEL_MAX_LEN = 40
 
 Places = dict[str, tuple[float, float]]  # place name -> (lat, lon)
 View = tuple[dict[str, float], float]  # map centre and zoom
-
-
-def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    h = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
-    return 6371000 * 2 * math.asin(math.sqrt(h))
 
 
 def seed_key(lat: float, lon: float) -> str:
@@ -88,7 +83,7 @@ def label_positions(
             labels.append(("named", near["name"]))
             continue
         for i, c in enumerate(clusters):
-            if haversine_m(lat, lon, c[0] / c[2], c[1] / c[2]) <= CLUSTER_M:
+            if config.distance_m(lat, lon, c[0] / c[2], c[1] / c[2]) <= CLUSTER_M:
                 c[0] += lat
                 c[1] += lon
                 c[2] += 1
@@ -206,6 +201,21 @@ def trail_figure(places: Places, trips: pd.DataFrame, days: list[pd.Timestamp], 
     visits = trips["to"].value_counts()
     names = list(places)
     fig = go.Figure()
+
+    def day_label(text: str) -> dict[str, Any]:
+        return dict(
+            text=text,
+            x=0.01,
+            y=0.98,
+            xref="paper",
+            yref="paper",
+            xanchor="left",
+            yanchor="top",
+            showarrow=False,
+            font=dict(size=15, color=p["ink"]),
+            bgcolor=rgba(p["surface"], 0.8),
+        )
+
     fig.add_trace(
         go.Scattermap(
             lat=[places[n][0] for n in names],
@@ -277,12 +287,12 @@ def trail_figure(places: Places, trips: pd.DataFrame, days: list[pd.Timestamp], 
         )
 
     last = len(days) - 1
-    initial, last_label, last_view = day_traces(last)
+    per_day = [day_traces(i) for i in range(len(days))]
+    initial, last_label, last_view = per_day[-1]
     for t in initial:
         fig.add_trace(t)
     frames = []
-    for i in range(len(days)):
-        data, label, view = day_traces(i)
+    for i, (data, label, view) in enumerate(per_day):
         cam = dict(map=dict(center=view[0], zoom=view[1])) if zoom == "Follow" else {}
         frames.append(
             go.Frame(
@@ -291,20 +301,7 @@ def trail_figure(places: Places, trips: pd.DataFrame, days: list[pd.Timestamp], 
                 traces=[1, 2, 3, 4],
                 layout=go.Layout(
                     **cam,
-                    annotations=[
-                        dict(
-                            text=label,
-                            x=0.01,
-                            y=0.98,
-                            xref="paper",
-                            yref="paper",
-                            xanchor="left",
-                            yanchor="top",
-                            showarrow=False,
-                            font=dict(size=15, color=p["ink"]),
-                            bgcolor=rgba(p["surface"], 0.8),
-                        )
-                    ],
+                    annotations=[day_label(label)],
                 ),
             )
         )
@@ -380,20 +377,7 @@ def trail_figure(places: Places, trips: pd.DataFrame, days: list[pd.Timestamp], 
                 ],
             )
         ],
-        annotations=[
-            dict(
-                text=last_label,
-                x=0.01,
-                y=0.98,
-                xref="paper",
-                yref="paper",
-                xanchor="left",
-                yanchor="top",
-                showarrow=False,
-                font=dict(size=15, color=p["ink"]),
-                bgcolor=rgba(p["surface"], 0.8),
-            )
-        ],
+        annotations=[day_label(last_label)],
         legend=dict(
             orientation="h", yref="container", y=0, yanchor="bottom", x=0, font=dict(size=12, color=p["muted"])
         ),  # under the slider: clear of the day label

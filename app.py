@@ -747,9 +747,6 @@ with tab_charge:
 
     with st.expander("Car charging settings"):
         cdb = connect(DB_PATH)
-        gt_on = ((charging.latest_payload(cdb, "globalChargeTimer") or {}).get("globalChargeTimer") or {}).get(
-            "activated"
-        )
         tp, ap = charging.latest_payload(cdb, "targetSoc"), charging.latest_payload(cdb, "ampLimit")
         gt = (charging.latest_payload(cdb, "globalChargeTimer") or {}).get("globalChargeTimer") or {}
         pct = (charging.latest_payload(cdb, "parkingClimateTimer") or {}).get("parkingClimateTimers") or []
@@ -776,7 +773,7 @@ with tab_charge:
             )
         cdb.close()
         st.dataframe(pd.DataFrame(rows, columns=["Setting", "Value"]), hide_index=True, width="stretch")
-        if has_saving_tip and not gt_on:
+        if has_saving_tip and not gt.get("activated"):
             st.caption(
                 ":material/lightbulb: The car's charge timer is off, so charging starts as soon as you plug in. "
                 "Turning it on would move charging into the cheap window."

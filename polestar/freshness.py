@@ -6,6 +6,7 @@ This is the time of the last poll that fetched anything, not the newest event: a
 new events for hours while the collector is healthy."""
 
 import argparse
+import contextlib
 import sqlite3
 import sys
 import time
@@ -28,13 +29,8 @@ def notify(title: str, message: str, url: str | None = None, http: httpx.Client 
     target = (config.load()["alerts"]["notify_url"] or "") if url is None else url
     if not target:
         return
-    try:
-        if http is not None:
-            http.post(target, content=message, headers={"Title": title}, timeout=TIMEOUT)
-        else:
-            httpx.post(target, content=message, headers={"Title": title}, timeout=TIMEOUT)
-    except httpx.HTTPError:
-        pass
+    with contextlib.suppress(httpx.HTTPError):
+        (http or httpx).post(target, content=message, headers={"Title": title}, timeout=TIMEOUT)
 
 
 def ping_heartbeat(url: str | None, suffix: str = "", http: httpx.Client | None = None) -> None:
@@ -42,13 +38,8 @@ def ping_heartbeat(url: str | None, suffix: str = "", http: httpx.Client | None 
     if not url:
         return
     target = url.rstrip("/") + suffix
-    try:
-        if http is not None:
-            http.get(target, timeout=TIMEOUT)
-        else:
-            httpx.get(target, timeout=TIMEOUT)
-    except httpx.HTTPError:
-        pass
+    with contextlib.suppress(httpx.HTTPError):
+        (http or httpx).get(target, timeout=TIMEOUT)
 
 
 def check_and_notify(

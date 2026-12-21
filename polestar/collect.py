@@ -14,9 +14,10 @@ from typing import Any
 
 import httpx
 
-from . import backup, config, freshness
+from . import backup, charging, config, freshness
 from .client import DOMAINS, Client, PolestarClient, parse_retry_after
 from .derive import CHARGING_STATES
+from .insights import DRIVING_MODES
 
 DB_PATH: str | None = None  # optional override (primarily for tests); normally resolved via config.load()["db_path"]
 MAX_BACKOFF = 3600  # 1 hour cap for exponential backoff across 429 poll cycles
@@ -241,18 +242,10 @@ def is_active(db: sqlite3.Connection, vin: str | None = None) -> bool:
     v = config.resolve_vin(db, vin)
     if v is None:
         return False
-    batt = db.execute(
-        "SELECT json_extract(payload, '$.chargingStatusV2'), json_extract(payload, '$.chargingType') "
-        "FROM snapshots WHERE vin = ? AND domain = 'battery' ORDER BY ts DESC LIMIT 1",
-        (v,),
-    ).fetchone()
-    if batt and batt[0] in CHARGING_STATES and batt[1] != "CHARGING_TYPE_AC":
+    batt = charging.latest_payload(db, "battery", v) or {}
+    if batt.get("chargingStatusV2") in CHARGING_STATES and batt.get("chargingType") != "CHARGING_TYPE_AC":
         return True
-    avail = db.execute(
-        "SELECT json_extract(payload, '$.usageMode') FROM snapshots WHERE vin = ? AND domain = 'availability' ORDER BY ts DESC LIMIT 1",
-        (v,),
-    ).fetchone()
-    return bool(avail and avail[0] in ("USAGE_MODE_DRIVING", "USAGE_MODE_ACTIVE", "USAGE_MODE_ENGINE_ON"))
+    return (charging.latest_payload(db, "availability", v) or {}).get("usageMode") in DRIVING_MODES
 
 
 def run(

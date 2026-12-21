@@ -67,9 +67,6 @@ def parse_retry_after(value: str | None, now: float | None = None) -> float | No
     return max(0.0, dt.timestamp() - (time.time() if now is None else now))
 
 
-DEFAULT_ENDPOINT = config.DEFAULT_M2M_ENDPOINT
-
-
 class Client(Protocol):
     """What the poll loop needs: PolestarClient, or a fake in tests."""
 
@@ -97,16 +94,24 @@ class PolestarClient:
             "secret": secret,
             "account_id": account_id,
         }
-        self.base = (base_url or pcfg["m2m_endpoint"] or DEFAULT_ENDPOINT).rstrip("/").removesuffix("/token")
-        self.client_id = client_id or pcfg["app_id"]
-        self.secret = secret or pcfg["secret"]
+        self.http = http or httpx.Client(timeout=30)
+        self._apply(*self._resolve(pcfg))
         if not allow_unconfigured and (not self.client_id or not self.secret):
             raise ValueError(
                 "missing Polestar API credentials: set POLESTAR_APP_ID and POLESTAR_SECRET "
                 "(or [polestar] app_id and secret in config.toml)"
             )
-        self.account_id = account_id or pcfg["account_id"] or self.client_id
-        self.http = http or httpx.Client(timeout=30)
+
+    def _resolve(self, pcfg: dict[str, Any]) -> tuple[str, Any, Any, Any]:
+        """(base, client_id, secret, account_id): constructor arguments win over config."""
+        ex = self._explicit
+        base = (ex["base_url"] or pcfg["m2m_endpoint"] or config.DEFAULT_M2M_ENDPOINT).rstrip("/")
+        client_id = ex["client_id"] or pcfg["app_id"]
+        account_id = ex["account_id"] or pcfg["account_id"] or client_id
+        return base.removesuffix("/token"), client_id, ex["secret"] or pcfg["secret"], account_id
+
+    def _apply(self, base: str, client_id: Any, secret: Any, account_id: Any) -> None:
+        self.base, self.client_id, self.secret, self.account_id = base, client_id, secret, account_id
         self._token: str | None = None
         self._expires = 0.0
         self._vehicles: dict[str, Any] | None = None
@@ -119,28 +124,11 @@ class PolestarClient:
 
     def sync_config(self, pcfg: dict[str, Any]) -> bool:
         """Refresh credentials/endpoint from config; clears cached token and vehicles on change."""
-        new_base = (
-            (self._explicit["base_url"] or pcfg["m2m_endpoint"] or DEFAULT_ENDPOINT).rstrip("/").removesuffix("/token")
-        )
-        new_client_id = self._explicit["client_id"] or pcfg["app_id"]
-        new_secret = self._explicit["secret"] or pcfg["secret"]
-        new_account_id = self._explicit["account_id"] or pcfg["account_id"] or new_client_id
-        if (new_base, new_client_id, new_secret, new_account_id) != (
-            self.base,
-            self.client_id,
-            self.secret,
-            self.account_id,
-        ):
-            self.base = new_base
-            self.client_id = new_client_id
-            self.secret = new_secret
-            self.account_id = new_account_id
-            self._token = None
-            self._expires = 0.0
-            self._vehicles = None
-            self._vehicles_expires = 0.0
-            return True
-        return False
+        new = self._resolve(pcfg)
+        if new == (self.base, self.client_id, self.secret, self.account_id):
+            return False
+        self._apply(*new)
+        return True
 
     def _auth(self) -> str:
         if self._token and time.time() < self._expires - 60:
