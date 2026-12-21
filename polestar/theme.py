@@ -36,7 +36,7 @@ DARK = {
     "surface": "#000000",
 }
 
-FONT = "Inter, Helvetica Neue, Helvetica, Arial, sans-serif"  # Unica77 is Helvetica-derived
+FONT = '"Overused Grotesk", sans-serif'
 
 CSS = """
 <style>

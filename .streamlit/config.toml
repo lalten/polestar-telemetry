@@ -12,12 +12,12 @@ gatherUsageStats = false
 baseRadius = "none"
 headingFontWeights = [400, 500, 500, 500, 500, 500]   # Unica77 is set in a regular weight (brand sheet)
 metricValueFontWeight = 400
-font = "Inter"   # free stand-in for Polestar's Unica77 (licensed): swap the file below + this name
+font = "Overused Grotesk"   # see static/README.md
 
 [[theme.fontFaces]]
-family = "Inter"
-url = "app/static/inter-latin-wght-normal.woff2"
-weight = "100 900"
+family = "Overused Grotesk"
+url = "app/static/OverusedGrotesk-VF.woff2"
+weight = "300 900"
 style = "normal"
 
 # Neutrals from the brand sheet: Black, White (digital only) and the Greys 0-11.

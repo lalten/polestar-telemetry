@@ -105,4 +105,4 @@ uv run python -m polestar.serve             # dashboard on http://localhost:8501
 
 ## License
 
-[MIT](LICENSE). The bundled Inter font in `static/` is under the SIL Open Font License ([`static/OFL.txt`](static/OFL.txt)). Not affiliated with Polestar; the API terms of the Polestar Data Portal apply to your use of the API.
+[MIT](LICENSE). The bundled [Overused Grotesk](static/README.md) font (an open-source stand-in for Polestar's Unica77) is under the SIL Open Font License ([`static/OFL.txt`](static/OFL.txt)). Not affiliated with Polestar; the API terms of the Polestar Data Portal apply to your use of the API.
