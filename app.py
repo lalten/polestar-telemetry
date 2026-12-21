@@ -622,7 +622,7 @@ with tab_charge:
             border=True,
             help=f"{int(priced.sum())} of {len(sessions)} sessions at a priced location (config.toml)",
         )
-        has_tariff = any(l.get("tariff") for l in config.load()["locations"])
+        has_tariff = any(loc.get("tariff") for loc in config.load()["locations"])
         c[3].metric(
             "Missed saving",
             f"€{sessions['saving'].sum():.2f}" if has_tariff else "—",
@@ -680,7 +680,7 @@ with tab_charge:
                 names = [x["name"] for x in config.load()["locations"]]
                 other = "Other place…"
                 cur = s["location"] if isinstance(s["location"], str) else None
-                opts = names + [other]
+                opts = [*names, other]
                 l1, l2, l3, l4 = st.columns([1, 1, 1, 1], vertical_alignment="bottom")
                 pick = l1.selectbox(
                     "Location",

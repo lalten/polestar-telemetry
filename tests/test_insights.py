@@ -4,6 +4,10 @@ from polestar import insights
 from tests.test_derive import ts
 
 
+def utc(s: str) -> pd.Timestamp:
+    return pd.Timestamp(s, tz="UTC")
+
+
 def test_real_range() -> None:
     trips = pd.DataFrame({"km": [30.0, 10.0, 5.0], "soc_start": [80, 70, 60], "soc_end": [75, 68, 60]})
     r = insights.real_range(trips)  # third trip drops 0 %: ignored
@@ -143,11 +147,10 @@ def test_state_segments_drops_long_driving_spans_and_clamps_at_charging() -> Non
 
 
 def test_activity_grid_splits_hours_and_midnight_and_skips_parked() -> None:
-    t = lambda s: pd.Timestamp(s, tz="UTC")
     seg = pd.DataFrame(
         {
-            "start": [t("2026-05-11 21:50"), t("2026-05-12 08:00"), t("2026-05-12 10:10")],
-            "end": [t("2026-05-11 22:20"), t("2026-05-12 10:00"), t("2026-05-12 10:40")],
+            "start": [utc("2026-05-11 21:50"), utc("2026-05-12 08:00"), utc("2026-05-12 10:10")],
+            "end": [utc("2026-05-11 22:20"), utc("2026-05-12 10:00"), utc("2026-05-12 10:40")],
             "state": ["Driving", "Parked", "Charging"],
         }
     )
@@ -161,11 +164,10 @@ def test_activity_grid_splits_hours_and_midnight_and_skips_parked() -> None:
 
 
 def test_activity_grid_keeps_the_state_with_more_minutes_and_handles_empty() -> None:
-    t = lambda s: pd.Timestamp(s, tz="UTC")
     seg = pd.DataFrame(
         {
-            "start": [t("2026-05-12 10:00"), t("2026-05-12 10:40")],
-            "end": [t("2026-05-12 10:40"), t("2026-05-12 10:50")],
+            "start": [utc("2026-05-12 10:00"), utc("2026-05-12 10:40")],
+            "end": [utc("2026-05-12 10:40"), utc("2026-05-12 10:50")],
             "state": ["Charging", "Driving"],
         }
     )
@@ -174,11 +176,10 @@ def test_activity_grid_keeps_the_state_with_more_minutes_and_handles_empty() -> 
 
 
 def test_activity_grid_dst_transitions() -> None:
-    t = lambda s: pd.Timestamp(s, tz="UTC")
     seg = pd.DataFrame(
         {
-            "start": [t("2026-03-29 00:30"), t("2026-10-25 00:30")],
-            "end": [t("2026-03-29 02:15"), t("2026-10-25 01:15")],
+            "start": [utc("2026-03-29 00:30"), utc("2026-10-25 00:30")],
+            "end": [utc("2026-03-29 02:15"), utc("2026-10-25 01:15")],
             "state": ["Driving", "Driving"],
         }
     )
@@ -193,15 +194,14 @@ def test_activity_grid_dst_transitions() -> None:
 
 
 def test_activity_grid_carries_the_full_span_of_each_drive() -> None:
-    t = lambda s: pd.Timestamp(s, tz="UTC")
     seg = pd.DataFrame(
         {
-            "start": [t("2026-05-12 10:15"), t("2026-05-12 13:00")],
-            "end": [t("2026-05-12 12:30"), t("2026-05-12 13:25")],
+            "start": [utc("2026-05-12 10:15"), utc("2026-05-12 13:00")],
+            "end": [utc("2026-05-12 12:30"), utc("2026-05-12 13:25")],
             "state": ["Driving", "Charging"],
         }
     )
     g = insights.activity_grid(seg, "UTC")
     assert g["minutes"].tolist() == [45, 60, 30, 25]
     assert g["span_minutes"].tolist() == [135, 135, 135, 25]
-    assert g.loc[0, "span_start"] == t("2026-05-12 10:15") and g.loc[0, "span_end"] == t("2026-05-12 12:30")
+    assert g.loc[0, "span_start"] == utc("2026-05-12 10:15") and g.loc[0, "span_end"] == utc("2026-05-12 12:30")

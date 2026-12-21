@@ -79,7 +79,7 @@ def test_domain_paths_use_kebab_case_and_charging_prefix(make: Make) -> None:
 
 def test_503_is_retried_with_backoff(make: Make) -> None:
     answers = iter([503, 502, 200])
-    c, calls, sleeps = make(lambda r: httpx.Response(next(answers), json={"ok": True}))
+    c, _calls, sleeps = make(lambda r: httpx.Response(next(answers), json={"ok": True}))
     assert c.vehicles() == {"ok": True}
     assert sleeps == [1, 2]
 
@@ -97,6 +97,13 @@ def test_503_honours_retry_after_capped_at_a_minute(make: Make) -> None:
     c, _, sleeps = make(lambda r: httpx.Response((a := next(answers))[0], headers=a[1], json={}))
     c.vehicles()
     assert sleeps == [3, 60]
+
+
+def test_get_without_attempts_raises(make: Make) -> None:
+    c, calls, _ = make(lambda r: httpx.Response(200, json={}))
+    with pytest.raises(RuntimeError, match="retries must be at least 1"):
+        c._get("/v1/vehicles", retries=0)
+    assert calls == []
 
 
 def test_parse_retry_after() -> None:

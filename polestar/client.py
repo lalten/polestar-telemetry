@@ -170,6 +170,7 @@ class PolestarClient:
                 continue
             r.raise_for_status()
             return r.json()
+        raise RuntimeError("Polestar API was not called: retries must be at least 1")
 
     def vehicles(self) -> dict[str, Any]:
         vin = config.load()["vin"]

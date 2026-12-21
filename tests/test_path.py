@@ -120,7 +120,7 @@ def test_a_saved_label_names_a_grouped_place_and_never_a_configured_one() -> Non
 def test_a_label_that_clashes_with_another_name_is_made_unique() -> None:
     df = loc([("2026-11-10 09:00", *HOME), ("2026-11-10 10:00", *FAR), ("2026-11-10 11:00", 58.5, 12.5)])
     saved = {path.seed_key(*FAR): "Home", path.seed_key(58.5, 12.5): "Home"}  # "Home" is a configured name
-    pos, places, seeds = path.label_positions(df, CFG, saved)
+    _pos, places, seeds = path.label_positions(df, CFG, saved)
     assert sorted(set(places)) == ["Home", "Home (2)", "Home (3)"]
     assert len(set(seeds)) == 2
 

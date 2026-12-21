@@ -101,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
     def _authed(self) -> bool:
         return self.headers.get("Authorization") == f"Bearer {TOKEN}"
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         global STEP
         parsed = urlsplit(self.path)
         path = parsed.path
@@ -140,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", f"{OIDC_REDIRECT_URI}?{urlencode(params)}")
             self.end_headers()
-            return
+            return None
 
         self._record("GET", path)
         if path in ("/heartbeat", "/heartbeat/fail"):
@@ -170,8 +170,9 @@ class Handler(BaseHTTPRequestHandler):
                 {"data": {"timestamp": {"seconds": T0}, "metaEventId": f"{domain.rsplit('/', 1)[-1]}-1"}},
             )
         self._send(404, {"error": "unknown endpoint"})
+        return None
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         global FAIL_API, OIDC_USER
         path = self.path.split("?", 1)[0]
         length = int(self.headers.get("Content-Length") or 0)
@@ -243,6 +244,7 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
         self._send(404, {"error": "unknown endpoint"})
+        return None
 
 
 if __name__ == "__main__":

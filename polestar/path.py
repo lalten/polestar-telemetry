@@ -157,8 +157,8 @@ def lines(places: Places, trips: pd.DataFrame) -> tuple[list[float | None], list
     lat, lon = [], []
     for _, t in drawable(trips).iterrows():
         la, lo = curve(places, t["frm"], t["to"])
-        lat += la + [None]
-        lon += lo + [None]
+        lat += [*la, None]
+        lon += [*lo, None]
     return lat, lon
 
 
@@ -415,7 +415,7 @@ def timeline_figure(
     start = window_start(now, days, first_seen)
     df = stays(trips[trips["end"] >= start], start, pd.Timestamp(now))
     df.loc[df["row"] == "Unknown", "kind"] = "Unknown"  # no position reported: drawn faint, as missing data
-    order = ["Driving"] + sorted(set(df["row"]) - {"Driving"})
+    order = ["Driving", *sorted(set(df["row"]) - {"Driving"})]
     fig = px.timeline(
         df,
         x_start="start",

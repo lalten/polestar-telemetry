@@ -65,7 +65,7 @@ def test_ingest_splits_dedupes_and_drops_abrp_secrets(db: sqlite3.Connection) ->
         body(timestamp=None),
         body(drivingPoints={"a": 1}),
         body(drivingPoints=[POINTS[0], "x"]),
-        body(drivingPoints=POINTS + [{"energy_delta": 1}]),
+        body(drivingPoints=[*POINTS, {"energy_delta": 1}]),
         body(chargingSessions=[{"start_epoch_time": True}]),
     ],
 )
