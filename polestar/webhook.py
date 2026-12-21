@@ -95,7 +95,7 @@ async def receive(request):
     cfg = await run_in_threadpool(config.load)  # reads UI overrides from SQLite
     creds = cfg["carstatsviewer"]
     if not (creds["username"] and creds["password"]):  # fail closed
-        return _error(503, "set CARSTATSVIEWER_USERNAME and CARSTATSVIEWER_PASSWORD")
+        return _error(503, "set CARSTATSVIEWER_USERNAME and CARSTATSVIEWER_PASSWORD (or in the dashboard Settings tab)")
     if not authorized(request.headers.get("authorization"), creds["username"], creds["password"]):
         return _error(401, "unauthorized")
     try:

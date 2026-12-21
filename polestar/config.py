@@ -249,6 +249,8 @@ def apply_overrides(cfg, overrides):
             cfg["backup"][key.removeprefix("backup.")] = val
         elif key.startswith("report."):
             cfg["report"][key.removeprefix("report.")] = val
+        elif key.startswith("carstatsviewer."):
+            cfg["carstatsviewer"][key.removeprefix("carstatsviewer.")] = val
         elif key == "pricing.default_price_per_kwh":
             cfg["default_price"] = float(val) if val is not None else None
         elif key == "locations":

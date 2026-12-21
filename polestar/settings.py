@@ -36,6 +36,8 @@ SPECS = {
     "alerts.stale_hours": {"type": "num", "gt": 0, "secret": False},
     "alerts.heartbeat_url": {"type": "url", "nullable": True, "secret": True},
     "alerts.notify_url": {"type": "url", "nullable": True, "secret": True},
+    "carstatsviewer.username": {"type": "str", "nullable": True, "max_len": 512, "secret": True},
+    "carstatsviewer.password": {"type": "str", "nullable": True, "max_len": 512, "secret": True},
     "backup.keep": {"type": "int", "min": 0, "secret": False},
     "backup.interval_hours": {"type": "num", "gt": 0, "secret": False},
     "report.enabled": {"type": "bool", "secret": False},

@@ -8,7 +8,7 @@ Every application setting can be configured in **both** environment variables (o
 - For `timezone`, ambient OS `TZ` is checked between `config.toml` and the built-in default (`Europe/Paris`).
 - `config.toml` and the SQLite `settings` table are re-read on every poll (and on dashboard reload), so edits apply without a restart. The collector also reloads Polestar credentials and waits cleanly in `--loop` mode until they are configured.
 - **Bootstrap-only settings** (`db_path`, `CONFIG_PATH`, `BIND_ADDR`, `PORT`, `DATA_DIR`, `PUID`/`PGID`, `[backup] dir`, and all `[auth]` / `AUTH_*` keys) cannot be changed from the UI and remain env/`config.toml` only.
-- Secrets (Polestar credentials, alert URLs, LLM API keys) are accepted in `.env`, `config.toml`, and the **Settings** tab (write-only inputs). **`.env` is recommended** when you want to keep credentials out of the database — secrets entered in the UI are stored in `telemetry.db` and included in automatic SQLite backups.
+- Secrets (Polestar credentials, alert URLs, LLM API keys, Car Stats Viewer webhook login) are accepted in `.env`, `config.toml`, and the **Settings** tab (write-only inputs). **`.env` is recommended** when you want to keep credentials out of the database — secrets entered in the UI are stored in `telemetry.db` and included in automatic SQLite backups.
 
 ## Complete reference (`config.toml` ↔ environment variable)
 
