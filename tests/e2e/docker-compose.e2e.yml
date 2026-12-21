@@ -97,8 +97,9 @@ services:
     restart: "no"
 
   browser:
-    build: ./tests/e2e
-    command: ["python", "/e2e/check_browser.py"]
+    # Pulled, not built: CI pre-pulls it in the background; the image ships browsers but not the Python package.
+    image: mcr.microsoft.com/playwright/python:v1.52.0-noble
+    command: ["sh", "-c", "pip install -q --root-user-action=ignore playwright==1.52.0 && python /e2e/check_browser.py"]
     depends_on:
       mock:
         condition: service_healthy

@@ -45,6 +45,10 @@ jobs:
       COMPOSE_PROFILES: carstatsviewer  # the optional webhook service joins the e2e stack
     steps:
       - uses: actions/checkout@v6
+      - name: Pull the Playwright image
+        id: playwright-pull
+        background: true  # overlaps the ~2 GB pull with the build and API checks
+        run: docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml pull -q browser
       - uses: docker/setup-buildx-action@v4
       - name: Build the image
         uses: docker/build-push-action@v7
@@ -59,7 +63,9 @@ jobs:
         run: |
           docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml up -d --wait mock collector app app-noauth webhook
           docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml run --rm -T --no-deps e2e
-          docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml run --rm -T --no-deps --build browser
+      - wait: playwright-pull
+      - name: Run browser E2E tests
+        run: docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml run --rm -T --no-deps browser
       - name: Dump Compose logs on failure
         if: failure()
         run: docker compose -f docker-compose.yml -f tests/e2e/docker-compose.e2e.yml logs --no-color
@@ -110,5 +116,6 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=min,ignore-error=true' || '' }}
+          # own scope: the amd64-only image job would otherwise overwrite the arm64 cache every run
+          cache-from: type=gha,scope=publish
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=publish,mode=min,ignore-error=true' || '' }}
