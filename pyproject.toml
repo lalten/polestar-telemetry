@@ -19,7 +19,6 @@ dev = [
     "pandas-stubs>=3.1.2.261202",
     "pytest",
     "pytest-xdist>=3.9.0",
-    "ty",
 ]
 
 [tool.ruff]
