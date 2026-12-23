@@ -259,7 +259,9 @@ def run(
     stale = False
     last_freshness = 0.0
     streak = 0
+    ok = False  # last cycle got data from the API
     while True:
+        was_ok, ok = ok, False
         cfg = config.load()  # re-read each cycle so edits apply without a restart
         if sync_config := getattr(client, "sync_config", None):  # only the real client follows config edits
             sync_config(cfg["polestar"])
@@ -278,7 +280,11 @@ def run(
             continue
         wait = None
         try:
-            print(stamp, "new rows:", collect_once(client, db), flush=True)
+            counts = collect_once(client, db)
+            ok = bool(counts)  # empty when every domain failed
+            new = {domain: n for domain, n in counts.items() if n}
+            if new or not (was_ok and ok):  # a parked car adds nothing for hours: skip those cycles
+                print(stamp, "new rows:", new or "none", flush=True)
             streak = 0
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 429:
