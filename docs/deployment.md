@@ -127,7 +127,7 @@ Only Basic Auth protects the endpoint, so use a long random password. The webhoo
 
 ## Troubleshooting
 
-- **Status and logs:** `docker compose ps`, `docker compose logs -f collector` (one line per poll with new row counts per domain), and `docker compose logs -f app`.
+- **Status and logs:** `docker compose ps`, `docker compose logs -f collector` (one line per poll that stored new rows; a parked car can log nothing for hours, so check liveness with `docker compose exec collector python -m polestar.freshness`, which prints the seconds since the last successful poll), and `docker compose logs -f app`.
 - **Collector logs `HTTP 429`:** the Polestar Data Portal enforces 10,000 requests/day (100/min burst), shared across all clients on the same account. Each poll makes 15 requests, so raise `POLL_INTERVAL` / `POLL_INTERVAL_ACTIVE` (e.g. `300` / `120`) and wait for the daily quota window to reset. See [API rate limits and polling](configuration.md#api-rate-limits-and-polling).
 - **Permission denied on `/data`:** with a host bind mount (`DATA_DIR`), make sure `PUID:PGID` matches the owner of that folder on the host (or unset `DATA_DIR` to use the named volume).
 - **A domain returning 404** (e.g. saved charge locations on some cars) is skipped silently by design.

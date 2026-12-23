@@ -444,3 +444,35 @@ def test_run_stops_immediately_when_stop_event_set(
     stop = threading.Event()
     stop.set()
     collect.run(FakeClient({}), db, interval=3600, stop=stop)
+
+
+def test_run_logs_an_empty_cycle_only_at_start_and_around_failures(
+    db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CONFIG_PATH", str(tmp_path / "missing.toml"))
+    monkeypatch.setenv("BACKUP_DIR", "")
+    monkeypatch.setenv("ALERTS_HEARTBEAT_URL", "")
+    monkeypatch.setenv("ALERTS_NOTIFY_URL", "")
+    empty = {"battery": 0, "odometer": 0}
+    timeout = httpx.ReadTimeout("x", request=httpx.Request("GET", "http://t/token"))
+    cycles = iter([empty, empty, {"battery": 1, "odometer": 0}, empty, timeout, empty, empty, {}, {}, empty, empty])
+
+    def fake_collect(*_: object) -> dict[str, int]:
+        cycle = next(cycles)  # StopIteration ends the loop
+        if isinstance(cycle, Exception):
+            raise cycle
+        return cycle
+
+    monkeypatch.setattr(collect, "collect_once", fake_collect)
+    monkeypatch.setattr(collect.time, "sleep", lambda _: None)
+    with pytest.raises(StopIteration):
+        collect.run(FakeClient({}), db)
+    lines = [line.split(" ", 1)[1] for line in capsys.readouterr().out.splitlines()]
+    assert lines == [
+        "new rows: none",
+        "new rows: {'battery': 1}",
+        "error: ReadTimeout GET /token",
+        "new rows: none",  # recovered
+        *["new rows: none"] * 2,  # every domain failed, twice
+        "new rows: none",  # recovered
+    ]
